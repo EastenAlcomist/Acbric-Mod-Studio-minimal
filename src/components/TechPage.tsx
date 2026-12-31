@@ -301,6 +301,8 @@ export default function TechPage({ project, onProjectUpdated, onEditDocument, on
     const [displayLanguage, setDisplayLanguage] = useState("technical");
     const [selectedTechKey, setSelectedTechKey] = useState("");
     const [dependencyDrafts, setDependencyDrafts] = useState<Record<string, string[]>>({});
+    const [requiresBonusDrafts, setRequiresBonusDrafts] = useState<Record<string, string>>({});
+    const [knownBonusNames, setKnownBonusNames] = useState<string[]>([]);
     const [dependencyToAdd, setDependencyToAdd] = useState("");
     const [linkFileHash, setLinkFileHash] = useState("");
     const [linkError, setLinkError] = useState("");
@@ -356,6 +358,20 @@ export default function TechPage({ project, onProjectUpdated, onEditDocument, on
             isCancelled = true;
         };
     }, [techFiles]);
+    useEffect(() => {
+        let isCancelled = false;
+        window.acbricStudio
+            .getBonusNames()
+            .then((names) => {
+            if (!isCancelled) {
+                setKnownBonusNames(names);
+            }
+        })
+            .catch(() => undefined);
+        return () => {
+            isCancelled = true;
+        };
+    }, [project.gameDataPath, project.rootPath]);
     useEffect(() => {
         let isCancelled = false;
         loadMergedLanguageLabels(project.textFiles)
@@ -419,6 +435,33 @@ export default function TechPage({ project, onProjectUpdated, onEditDocument, on
     }, [techEntries]);
     function resolveDependencies(entry: TechEntry): string[] {
         return dependencyDrafts[entry.name] ?? entry.dependencies;
+    }
+    function resolveRequiresBonus(entry: TechEntry): string {
+        return requiresBonusDrafts[entry.name] ?? entry.requiresBonus;
+    }
+    function draftDiffForEntry(entry: TechEntry): {
+        dependenciesChanged: boolean;
+        requiresBonusChanged: boolean;
+    } {
+        const draft = dependencyDrafts[entry.name];
+        const dependenciesChanged = draft !== undefined && !sameStringArray(draft, entry.dependencies);
+        const requiresBonusDraft = requiresBonusDrafts[entry.name];
+        const requiresBonusValue = (requiresBonusDraft ?? entry.requiresBonus).trim();
+        const requiresBonusChanged = requiresBonusValue !== entry.requiresBonus;
+        return { dependenciesChanged, requiresBonusChanged };
+    }
+    function updateEntryRequiresBonus(entryName: string, nextValue: string) {
+        const entry = techEntries.find((candidate) => candidate.name === entryName);
+        setRequiresBonusDrafts((currentDrafts) => {
+            const nextDrafts = { ...currentDrafts };
+            if (entry && nextValue === entry.requiresBonus) {
+                delete nextDrafts[entryName];
+            }
+            else {
+                nextDrafts[entryName] = nextValue;
+            }
+            return nextDrafts;
+        });
     }
     function updateEntryDependencies(entryName: string, updater: (currentDependencies: string[]) => string[]) {
         setDependencyDrafts((currentDrafts) => {
@@ -643,10 +686,33 @@ export default function TechPage({ project, onProjectUpdated, onEditDocument, on
     const selectedDependencies = selectedTech
         ? resolveDependencies(selectedTech)
         : [];
+    const selectedRequiresBonus = selectedTech
+        ? resolveRequiresBonus(selectedTech)
+        : "";
+    const selectedRequiresBonusChanged = Boolean(selectedTech &&
+        selectedRequiresBonus.trim() !== selectedTech.requiresBonus);
     const dependencyDraftCount = useMemo(() => techEntries.filter((entry) => {
-        const draft = dependencyDrafts[entry.name];
-        return (draft !== undefined && !sameStringArray(draft, entry.dependencies));
-    }).length, [dependencyDrafts, techEntries]);
+        const diff = draftDiffForEntry(entry);
+        return diff.dependenciesChanged || diff.requiresBonusChanged;
+    }).length, [dependencyDrafts, requiresBonusDrafts, techEntries]);
+    const bonusSuggestions = useMemo(() => {
+        const names = new Set(knownBonusNames);
+        for (const entry of techEntries) {
+            if (entry.requiresBonus) {
+                names.add(entry.requiresBonus);
+            }
+            for (const bonus of entryBonuses(entry)) {
+                names.add(bonus);
+            }
+        }
+        for (const value of Object.values(requiresBonusDrafts)) {
+            const trimmed = value.trim();
+            if (trimmed) {
+                names.add(trimmed);
+            }
+        }
+        return [...names].sort((left, right) => left.localeCompare(right, "en"));
+    }, [knownBonusNames, requiresBonusDrafts, techEntries]);
     useEffect(() => {
         if (!selectedTech) {
             return;
@@ -832,8 +898,8 @@ export default function TechPage({ project, onProjectUpdated, onEditDocument, on
             if (onlySelected && entry.name !== selectedTech?.name) {
                 return false;
             }
-            const draft = dependencyDrafts[entry.name];
-            return draft !== undefined && !sameStringArray(draft, entry.dependencies);
+            const diff = draftDiffForEntry(entry);
+            return diff.dependenciesChanged || diff.requiresBonusChanged;
         });
         if (changedEntries.length === 0) {
             return;
@@ -849,6 +915,7 @@ export default function TechPage({ project, onProjectUpdated, onEditDocument, on
                 entriesByFile.set(entry.file.relativePath, fileEntries);
             }
             const savedByKey = new Map<string, string[]>();
+            const savedRequiresByKey = new Map<string, string>();
             let updatedProject: ProjectSummary | null = null;
             for (const [relativePath, fileEntries] of entriesByFile) {
                 const loadedFile = await window.acbricStudio.loadJsonFile(relativePath);
@@ -866,9 +933,18 @@ export default function TechPage({ project, onProjectUpdated, onEditDocument, on
                     const nextDependencies = [
                         ...(dependencyDrafts[entry.name] ?? entry.dependencies)
                     ];
-                    (targetRecord as Record<string, unknown>).dependencies =
-                        nextDependencies;
-                    savedByKey.set(`${entry.file.relativePath}:${entry.index}`, nextDependencies);
+                    const nextRequiresBonus = (requiresBonusDrafts[entry.name] ?? entry.requiresBonus).trim();
+                    const targetObject = targetRecord as Record<string, unknown>;
+                    targetObject.dependencies = nextDependencies;
+                    if (nextRequiresBonus === "") {
+                        delete targetObject.requiresBonus;
+                    }
+                    else {
+                        targetObject.requiresBonus = nextRequiresBonus;
+                    }
+                    const key = `${entry.file.relativePath}:${entry.index}`;
+                    savedByKey.set(key, nextDependencies);
+                    savedRequiresByKey.set(key, nextRequiresBonus);
                 }
                 const result = await window.acbricStudio.saveJsonFile({
                     relativePath,
@@ -893,12 +969,31 @@ export default function TechPage({ project, onProjectUpdated, onEditDocument, on
                 onProjectUpdated(updatedProject);
             }
             setTechEntries((currentEntries) => currentEntries.map((entry) => {
-                const savedDependencies = savedByKey.get(`${entry.file.relativePath}:${entry.index}`);
-                return savedDependencies
-                    ? { ...entry, dependencies: savedDependencies }
-                    : entry;
+                const key = `${entry.file.relativePath}:${entry.index}`;
+                const savedDependencies = savedByKey.get(key);
+                const savedRequiresBonus = savedRequiresByKey.get(key);
+                if (savedDependencies === undefined &&
+                    savedRequiresBonus === undefined) {
+                    return entry;
+                }
+                return {
+                    ...entry,
+                    ...(savedDependencies !== undefined
+                        ? { dependencies: savedDependencies }
+                        : {}),
+                    ...(savedRequiresBonus !== undefined
+                        ? { requiresBonus: savedRequiresBonus }
+                        : {})
+                };
             }));
             setDependencyDrafts((currentDrafts) => {
+                const nextDrafts = { ...currentDrafts };
+                for (const entry of changedEntries) {
+                    delete nextDrafts[entry.name];
+                }
+                return nextDrafts;
+            });
+            setRequiresBonusDrafts((currentDrafts) => {
                 const nextDrafts = { ...currentDrafts };
                 for (const entry of changedEntries) {
                     delete nextDrafts[entry.name];
@@ -919,8 +1014,11 @@ export default function TechPage({ project, onProjectUpdated, onEditDocument, on
             setSavingLink(false);
         }
     }
-    const linkChanged = Boolean(selectedTech &&
-        !sameStringArray(selectedDependencies, selectedTech.dependencies));
+    const selectedDraftDiff = selectedTech
+        ? draftDiffForEntry(selectedTech)
+        : { dependenciesChanged: false, requiresBonusChanged: false };
+    const linkChanged = selectedDraftDiff.dependenciesChanged ||
+        selectedDraftDiff.requiresBonusChanged;
     return (<div className="tech-page page-scroll blueprint-tech-page">
       <div className="tech-page-heading">
         <div>
@@ -1104,7 +1202,7 @@ export default function TechPage({ project, onProjectUpdated, onEditDocument, on
               </div>
             </div>
           </div>
-        </div>) : viewMode === "blueprint" ? (<TechBlueprintView entries={filteredEntries} scope={project.rootPath} baseNodes={treeLayout.nodes} positions={blueprintState.positions} onMoveNode={moveBlueprintNode} resolveDependencies={resolveDependencies} draftCount={dependencyDraftCount} saving={savingLink} selectedTechKey={selectedTechKey} onSelect={selectTech} onAddDependency={addDependencyBetween} onRemoveDependency={removeDependencyBetween} onSave={() => void saveDependencyDrafts(false)} onResetLayout={resetBlueprintLayout} localizedName={localizedNameForEntry} statusMessage={linkError || linkStatus} statusTone={linkError ? "error" : linkStatus ? "success" : ""}/>) : (<div className="tech-board">
+        </div>) : viewMode === "blueprint" ? (<TechBlueprintView entries={filteredEntries} scope={project.rootPath} baseNodes={treeLayout.nodes} positions={blueprintState.positions} onMoveNode={moveBlueprintNode} resolveDependencies={resolveDependencies} resolveRequiresBonus={resolveRequiresBonus} onChangeRequiresBonus={(entryName, value) => updateEntryRequiresBonus(entryName, value)} bonusOptions={bonusSuggestions} draftCount={dependencyDraftCount} saving={savingLink} selectedTechKey={selectedTechKey} onSelect={selectTech} onAddDependency={addDependencyBetween} onRemoveDependency={removeDependencyBetween} onSave={() => void saveDependencyDrafts(false)} onResetLayout={resetBlueprintLayout} localizedName={localizedNameForEntry} statusMessage={linkError || linkStatus} statusTone={linkError ? "error" : linkStatus ? "success" : ""}/>) : (<div className="tech-board">
           {tiers.map(({ tier, entries }) => (<section className="tech-column" key={tier}>
               <div className="tech-tier-heading">
                 <span>TIER {tier}</span>
@@ -1167,6 +1265,25 @@ export default function TechPage({ project, onProjectUpdated, onEditDocument, on
                   {t("该科技没有前置依赖。")}
                 </span>)}
             </div>
+          </div>
+
+          <div className="tech-link-section">
+            <div className="tech-link-section-title">
+              <span>{t("前置奖励（requiresBonus）")}</span>
+              <small>{t("拥有该奖励后才可研究此科技")}</small>
+            </div>
+            <div className="tech-add-dependency-row tech-requires-bonus-row">
+              <input className="field-input" list="tech-panel-bonus-options" value={selectedRequiresBonus} placeholder={t("留空表示不需要前置奖励")} onChange={(event) => updateEntryRequiresBonus(selectedTech.name, event.target.value)}/>
+              {selectedRequiresBonus && (<button className="icon-button" title={t("清除前置奖励")} aria-label={t("清除前置奖励")} onClick={() => updateEntryRequiresBonus(selectedTech.name, "")}>
+                  <X size={14}/>
+                </button>)}
+              <datalist id="tech-panel-bonus-options">
+                {bonusSuggestions.map((bonusName) => (<option value={bonusName} key={bonusName}/>))}
+              </datalist>
+            </div>
+            {selectedRequiresBonusChanged && (<small className="tech-requires-bonus-dirty">
+                {t("有未保存修改，保存连接后写入科技文件。")}
+              </small>)}
           </div>
 
           {entryBonuses(selectedTech).length > 0 && (<div className="tech-link-section">

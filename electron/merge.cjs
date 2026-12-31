@@ -3,9 +3,22 @@ const fs = require("node:fs");
 const fsPromises = require("node:fs/promises");
 const path = require("node:path");
 const JSON5 = require("json5");
+const editorTexts = require("../texts/editor-texts.json");
 let mergeLanguage = "zh";
-function mergeText(zh, en) {
-    return mergeLanguage === "en" ? en : zh;
+function mergeText(key, args) {
+    const entry = editorTexts.ui && editorTexts.ui[key];
+    const template = entry
+        ? mergeLanguage === "en"
+            ? entry.en || entry.zh || key
+            : entry.zh || entry.en || key
+        : key;
+    if (!Array.isArray(args) || args.length === 0) {
+        return template;
+    }
+    return template.replace(/\{(\d+)\}/gu, (match, index) => {
+        const position = Number(index);
+        return position < args.length ? String(args[position]) : match;
+    });
 }
 function setMergeLanguage(language) {
     mergeLanguage = language === "en" ? "en" : "zh";
@@ -195,18 +208,18 @@ function buildEntityGroups(documents) {
 }
 function recordKind(record) {
     if (record.remove === true) {
-        return mergeText("删除", "Remove");
+        return mergeText("删除（整合差异）");
     }
     if (record.patch === true) {
-        return mergeText("补丁", "Patch");
+        return mergeText("补丁");
     }
     if (typeof record.deriveFrom === "string") {
-        return mergeText(`派生自 ${record.deriveFrom}`, `Derived from ${record.deriveFrom}`);
+        return mergeText("派生自 {0}", [record.deriveFrom]);
     }
     if (typeof record.flippedFrom === "string") {
-        return mergeText(`翻转自 ${record.flippedFrom}`, `Flipped from ${record.flippedFrom}`);
+        return mergeText("翻转自 {0}", [record.flippedFrom]);
     }
-    return mergeText("定义", "Definition");
+    return mergeText("定义");
 }
 function changedFieldNames(record) {
     if (record.patch !== true) {
@@ -278,7 +291,7 @@ function makeEntityConflict(group) {
     const details = group.events.map((event) => {
         const fields = changedFieldNames(event.record);
         const fieldDescription = fields.length > 0
-            ? mergeText(`，字段：${fields.slice(0, 8).join(", ")}`, `, fields: ${fields.slice(0, 8).join(", ")}`)
+            ? mergeText("，字段：{0}", [fields.slice(0, 8).join(", ")])
             : "";
         return `${event.project.displayName} · ${recordKind(event.record)}${fieldDescription} · ${event.document.summary.relativePath}`;
     });
@@ -288,29 +301,29 @@ function makeEntityConflict(group) {
     const options = [
         {
             id: "load-order",
-            label: mergeText("按游戏加载顺序", "Follow game load order"),
-            description: mergeText("保留原顺序；后加载补丁覆盖同名字段，符合游戏默认行为。", "Keep the original order; later patches override fields with the same name, matching default game behavior.")
+            label: mergeText("按游戏加载顺序"),
+            description: mergeText("保留原顺序；后加载补丁覆盖同名字段，符合游戏默认行为。")
         },
         {
             id: "keep-first",
-            label: mergeText("仅保留最先生效项", "Keep only the first effective item"),
-            description: mergeText("跳过后续 MOD 中这一实体的记录，减少覆盖风险。", "Skip records for this entity in later mods to reduce override risk.")
+            label: mergeText("仅保留最先生效项"),
+            description: mergeText("跳过后续 MOD 中这一实体的记录，减少覆盖风险。")
         },
         {
             id: "keep-last",
-            label: mergeText("仅保留最后生效项", "Keep only the last effective item"),
-            description: mergeText("跳过先前 MOD 中这一实体的记录，只采用最后来源。", "Skip records for this entity in earlier mods and use only the last source.")
+            label: mergeText("仅保留最后生效项"),
+            description: mergeText("跳过先前 MOD 中这一实体的记录，只采用最后来源。")
         }
     ];
     if (canKeepBoth) {
         options.push({
             id: "keep-both",
-            label: mergeText("保留两份并重命名", "Keep both and rename"),
-            description: mergeText("后续 MOD 的实体名称添加来源后缀，并更新同 MOD 中可识别的直接引用。", "Add a source suffix to entities from later mods and update recognizable direct references within the same mod.")
+            label: mergeText("保留两份并重命名"),
+            description: mergeText("后续 MOD 的实体名称添加来源后缀，并更新同 MOD 中可识别的直接引用。")
         });
     }
     else {
-        details.push(mergeText("此冲突只包含补丁记录，无法安全地重命名成第二份独立实体。", "This conflict only contains patch records and cannot be safely renamed into a second independent entity."));
+        details.push(mergeText("此冲突只包含补丁记录，无法安全地重命名成第二份独立实体。"));
     }
     return {
         id: `entity:${group.directory.toLowerCase()}:${group.name}`,
@@ -362,7 +375,7 @@ async function analyzeTextConflict(group) {
         for (const key of allKeys) {
             const values = new Set(keyValues.map((propertyValues) => propertyValues.get(key)).filter(Boolean));
             if (values.size > 1) {
-                details.push(mergeText(`文本键 ${key} 在 ${values.size} 个 MOD 中取值不同`, `Text key ${key} has different values in ${values.size} mods`));
+                details.push(mergeText("文本键 {0} 在 {1} 个 MOD 中取值不同", [key, values.size]));
             }
         }
     }
@@ -370,7 +383,7 @@ async function analyzeTextConflict(group) {
     return {
         id: `text:${group.key}`,
         kind: "text",
-        title: mergeText(`文本冲突 / ${group.relativePath}`, `Text conflict / ${group.relativePath}`),
+        title: mergeText("文本冲突 / {0}", [group.relativePath]),
         target: group.relativePath,
         sourceRoots: group.sources.map((source) => source.project.rootPath),
         details: details.length > 0
@@ -380,30 +393,30 @@ async function analyzeTextConflict(group) {
             ? [
                 {
                     id: "merge-last",
-                    label: mergeText("合并文本，后加载优先", "Merge texts, later load wins"),
-                    description: mergeText("保留所有不重复键；同键使用最后加载 MOD 的值。", "Keep all unique keys; for duplicate keys, use the value from the last-loaded mod.")
+                    label: mergeText("合并文本，后加载优先"),
+                    description: mergeText("保留所有不重复键；同键使用最后加载 MOD 的值。")
                 },
                 {
                     id: "first",
-                    label: mergeText("使用最先读取文件", "Use the first-read file"),
-                    description: mergeText("整个文本文件采用最早加载 MOD 的版本。", "Use the earliest-loaded mod's version for the entire text file.")
+                    label: mergeText("使用最先读取文件"),
+                    description: mergeText("整个文本文件采用最早加载 MOD 的版本。")
                 },
                 {
                     id: "last",
-                    label: mergeText("使用最后读取文件", "Use the last-read file"),
-                    description: mergeText("整个文本文件采用最后加载 MOD 的版本。", "Use the last-loaded mod's version for the entire text file.")
+                    label: mergeText("使用最后读取文件"),
+                    description: mergeText("整个文本文件采用最后加载 MOD 的版本。")
                 }
             ]
             : [
                 {
                     id: "first",
-                    label: mergeText("使用最先读取文件", "Use the first-read file"),
-                    description: mergeText("整个文本文件采用最早加载 MOD 的版本。", "Use the earliest-loaded mod's version for the entire text file.")
+                    label: mergeText("使用最先读取文件"),
+                    description: mergeText("整个文本文件采用最早加载 MOD 的版本。")
                 },
                 {
                     id: "last",
-                    label: mergeText("使用最后读取文件", "Use the last-read file"),
-                    description: mergeText("整个文本文件采用最后加载 MOD 的版本。", "Use the last-loaded mod's version for the entire text file.")
+                    label: mergeText("使用最后读取文件"),
+                    description: mergeText("整个文本文件采用最后加载 MOD 的版本。")
                 }
             ],
         defaultDecision: isProperties ? "merge-last" : "last"
@@ -423,20 +436,20 @@ async function analyzeAssetConflict(group) {
     return {
         id: `asset:${group.key}`,
         kind: "asset",
-        title: mergeText(`文件冲突 / ${group.relativePath}`, `File conflict / ${group.relativePath}`),
+        title: mergeText("文件冲突 / {0}", [group.relativePath]),
         target: group.relativePath,
         sourceRoots: group.sources.map((source) => source.project.rootPath),
         details: group.sources.map((source) => `${source.project.displayName} · ${source.absolutePath}`),
         options: [
             {
                 id: "first",
-                label: mergeText("使用最先加载版本", "Use the first-loaded version"),
-                description: mergeText("保留最早 MOD 中的同名资源。", "Keep the file with the same name from the earliest mod.")
+                label: mergeText("使用最先加载版本"),
+                description: mergeText("保留最早 MOD 中的同名资源。")
             },
             {
                 id: "last",
-                label: mergeText("使用最后加载版本", "Use the last-loaded version"),
-                description: mergeText("保留最后 MOD 中的同名资源。", "Keep the file with the same name from the last mod.")
+                label: mergeText("使用最后加载版本"),
+                description: mergeText("保留最后 MOD 中的同名资源。")
             }
         ],
         defaultDecision: "last"
@@ -448,28 +461,28 @@ function makeJsonFileConflict(entries, hashes) {
     const options = [
         {
             id: "first",
-            label: mergeText("使用最先加载版本", "Use the first-loaded version"),
-            description: mergeText("跳过后续 MOD 中的同路径 JSON 文件。", "Skip JSON files with the same path in later mods.")
+            label: mergeText("使用最先加载版本"),
+            description: mergeText("跳过后续 MOD 中的同路径 JSON 文件。")
         },
         {
             id: "last",
-            label: mergeText("使用最后加载版本", "Use the last-loaded version"),
-            description: mergeText("跳过先前 MOD 中的同路径 JSON 文件。", "Skip JSON files with the same path in earlier mods.")
+            label: mergeText("使用最后加载版本"),
+            description: mergeText("跳过先前 MOD 中的同路径 JSON 文件。")
         }
     ];
     if (canKeepBoth) {
         options.push({
             id: "keep-both",
-            label: mergeText("文件名加来源后缀并保留两份", "Keep both with a source suffix"),
+            label: mergeText("文件名加来源后缀并保留两份"),
             description: SHIP_DIRECTORIES.has(firstDirectory)
-                ? mergeText("舰船文件会重命名，并更新同 MOD 中可识别的舰船编队引用。", "Ship files will be renamed, and recognizable fleet references in the same mod will be updated.")
-                : mergeText("两份 JSON 都会保留，后者文件名添加来源后缀。", "Both JSON files are kept; the later file name gets a source suffix.")
+                ? mergeText("舰船文件会重命名，并更新同 MOD 中可识别的舰船编队引用。")
+                : mergeText("两份 JSON 都会保留，后者文件名添加来源后缀。")
         });
     }
     return {
         id: `file:${entries[0].file.relativePath.toLowerCase()}`,
         kind: "file",
-        title: mergeText(`JSON 文件冲突 / ${entries[0].file.relativePath}`, `JSON file conflict / ${entries[0].file.relativePath}`),
+        title: mergeText("JSON 文件冲突 / {0}", [entries[0].file.relativePath]),
         target: entries[0].file.relativePath,
         sourceRoots: entries.map((entry) => entry.project.rootPath),
         details: entries.map((entry, index) => `${entry.project.displayName} · ${entry.file.relativePath} · ${hashes[index].slice(0, 12)}`),
@@ -487,7 +500,7 @@ async function analyzeWorkspaceMerge(workspaceProjects) {
     for (const project of projects) {
         for (const file of project.files) {
             if (file.status === "invalid") {
-                warnings.push(mergeText(`${project.displayName}: ${file.relativePath} 无法解析，已跳过。`, `${project.displayName}: ${file.relativePath} could not be parsed and was skipped.`));
+                warnings.push(mergeText("{0}: {1} 无法解析，已跳过。", [project.displayName, file.relativePath]));
             }
         }
     }
@@ -743,7 +756,7 @@ async function planJsonOutputs(projects, decisions) {
             }
         }
         else {
-            throw new Error(mergeText(`JSON 文件冲突缺少有效决定：${entries[0].file.relativePath}`, `JSON file conflict is missing a valid decision: ${entries[0].file.relativePath}`));
+            throw new Error(mergeText("JSON 文件冲突缺少有效决定：{0}", [entries[0].file.relativePath]));
         }
     }
     return {
@@ -791,18 +804,21 @@ async function exportWorkspaceMerge(workspaceProjects, options) {
     const plan = await analyzeWorkspaceMerge(projects);
     for (const conflict of plan.conflicts) {
         if (!options.decisions?.[conflict.id]) {
-            throw new Error(mergeText(`合并冲突尚未决定：${conflict.title}`, `Merge conflict has no decision yet: ${conflict.title}`));
+            throw new Error(mergeText("合并冲突尚未决定：{0}", [conflict.title]));
         }
     }
     const invalidJsonFiles = projects.flatMap((project) => project.files
         .filter((file) => file.status === "invalid")
-        .map((file) => mergeText(`${project.displayName}: ${file.relativePath}（${file.error || "JSON 无法解析"}）`, `${project.displayName}: ${file.relativePath} (${file.error || "unable to parse JSON"})`)));
+        .map((file) => {
+        const reason = file.error || mergeText("JSON 无法解析");
+        return mergeText("{0}: {1}（{2}）", [project.displayName, file.relativePath, reason]);
+    }));
     if (invalidJsonFiles.length > 0) {
         throw new Error([
-            mergeText("导出已中止：以下 JSON 无法解析，直接导出可能生成缺少定义的整合包。", "Export aborted: the following JSON files could not be parsed; exporting now may produce a modpack with missing definitions."),
+            mergeText("导出已中止：以下 JSON 无法解析，直接导出可能生成缺少定义的整合包。"),
             ...invalidJsonFiles.slice(0, 12),
             invalidJsonFiles.length > 12
-                ? mergeText(`另有 ${invalidJsonFiles.length - 12} 个无法解析的 JSON 文件。`, `${invalidJsonFiles.length - 12} more JSON files could not be parsed.`)
+                ? mergeText("另有 {0} 个无法解析的 JSON 文件。", [invalidJsonFiles.length - 12])
                 : ""
         ]
             .filter(Boolean)
@@ -915,7 +931,7 @@ async function exportWorkspaceMerge(workspaceProjects, options) {
                         .join("\n");
                 }
                 else {
-                    throw new Error(mergeText(`文本冲突缺少有效决定：${group.relativePath}`, `Text conflict is missing a valid decision: ${group.relativePath}`));
+                    throw new Error(mergeText("文本冲突缺少有效决定：{0}", [group.relativePath]));
                 }
             }
             const absoluteOutputPath = path.join(outputPath, group.relativePath);
@@ -936,7 +952,7 @@ async function exportWorkspaceMerge(workspaceProjects, options) {
                     selectedSources = [group.sources[group.sources.length - 1]];
                 }
                 else {
-                    throw new Error(mergeText(`资源冲突缺少有效决定：${group.relativePath}`, `Asset conflict is missing a valid decision: ${group.relativePath}`));
+                    throw new Error(mergeText("资源冲突缺少有效决定：{0}", [group.relativePath]));
                 }
             }
             else {
@@ -968,7 +984,7 @@ async function exportWorkspaceMerge(workspaceProjects, options) {
         copiedAssets += 1;
     }
     else {
-        warnings.push(mergeText("没有找到可直接使用的 logo.png。", "No logo.png was found that could be used directly."));
+        warnings.push(mergeText("没有找到可直接使用的 logo.png。"));
     }
     const reportLines = [
         "# Acbric Integration Merge Report",

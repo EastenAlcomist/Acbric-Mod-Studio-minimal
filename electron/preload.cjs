@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld("acbricStudio", {
     getTechBonusCatalog: () => ipcRenderer.invoke("tech:get-bonus-catalog"),
     loadGameLanguageFiles: () => ipcRenderer.invoke("localization:load-game-language-files"),
     resolveAsset: (assetName) => ipcRenderer.invoke("asset:resolve", assetName),
+    getImageLibrary: () => ipcRenderer.invoke("assets:list-images"),
     analyzeMerge: () => ipcRenderer.invoke("workspace:analyze-merge"),
     chooseMergeOutput: () => ipcRenderer.invoke("workspace:choose-output"),
     exportMerge: (options) => ipcRenderer.invoke("workspace:export-merge", options),

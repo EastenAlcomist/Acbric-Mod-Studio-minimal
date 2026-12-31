@@ -1,6 +1,6 @@
 import CodeMirror from "@uiw/react-codemirror";
 import { json } from "@codemirror/lang-json";
-import { monokaiTheme } from "../lib/monokaiTheme";
+import { useCodeEditorTheme } from "../lib/useCodeEditorTheme";
 import { useI18n } from "../lib/i18n";
 interface JsonCodeEditorProps {
     value: string;
@@ -9,6 +9,7 @@ interface JsonCodeEditorProps {
 }
 export default function JsonCodeEditor({ value, onChange, error = "" }: JsonCodeEditorProps) {
     const { t } = useI18n();
+    const codeEditorTheme = useCodeEditorTheme();
     return (<div className={`code-editor-shell ${error ? "has-error" : ""}`}>
       <CodeMirror value={value} height="100%" extensions={[json()]} onChange={onChange} basicSetup={{
             foldGutter: true,
@@ -17,7 +18,7 @@ export default function JsonCodeEditor({ value, onChange, error = "" }: JsonCode
             bracketMatching: true,
             closeBrackets: true,
             autocompletion: true
-        }} theme={monokaiTheme} className="json-code-editor"/>
+        }} theme={codeEditorTheme} className="json-code-editor"/>
       {error && (<div className="code-error-bar">
           <strong>{t("JSON 语法错误")}</strong>
           <span>{error}</span>

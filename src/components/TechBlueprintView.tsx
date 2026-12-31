@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { Crosshair, Link2, LoaderCircle, Save, Trash2 } from "lucide-react";
+import { Crosshair, Link2, LoaderCircle, Save, Trash2, X } from "lucide-react";
 import { TechIcon, entryBonuses } from "./TechPage";
 import { useI18n } from "../lib/i18n";
 import type { TechEntry, TechTreeNode } from "./TechPage";
@@ -15,6 +15,9 @@ interface TechBlueprintViewProps {
     positions: Record<string, BlueprintPosition>;
     onMoveNode: (name: string, position: BlueprintPosition) => void;
     resolveDependencies: (entry: TechEntry) => string[];
+    resolveRequiresBonus: (entry: TechEntry) => string;
+    onChangeRequiresBonus: (entryName: string, value: string) => void;
+    bonusOptions: string[];
     draftCount: number;
     saving: boolean;
     selectedTechKey: string;
@@ -41,9 +44,9 @@ interface WireDragState {
     candidate: TechEntry | null;
 }
 const NODE_WIDTH = 252;
-const NODE_HEIGHT = 104;
+const NODE_HEIGHT = 120;
 const COLUMN_PITCH = 372;
-const ROW_PITCH = 132;
+const ROW_PITCH = 144;
 const PIN_OFFSET_Y = 64;
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 1.8;
@@ -62,7 +65,7 @@ function wirePath(from: BlueprintPosition, to: BlueprintPosition): string {
 function entryKey(entry: TechEntry): string {
     return `${entry.file.relativePath}:${entry.index}`;
 }
-export default function TechBlueprintView({ entries, scope, baseNodes, positions, onMoveNode, resolveDependencies, draftCount, saving, selectedTechKey, onSelect, onAddDependency, onRemoveDependency, onSave, onResetLayout, localizedName, statusMessage, statusTone }: TechBlueprintViewProps) {
+export default function TechBlueprintView({ entries, scope, baseNodes, positions, onMoveNode, resolveDependencies, resolveRequiresBonus, onChangeRequiresBonus, bonusOptions, draftCount, saving, selectedTechKey, onSelect, onAddDependency, onRemoveDependency, onSave, onResetLayout, localizedName, statusMessage, statusTone }: TechBlueprintViewProps) {
     const { t } = useI18n();
     const canvasRef = useRef<HTMLDivElement>(null);
     const [view, setView] = useState({ x: 28, y: 18, zoom: 0.78 });
@@ -368,6 +371,12 @@ export default function TechBlueprintView({ entries, scope, baseNodes, positions
         }
     }
     const selectedEdge = edges.find((edge) => edge.key === selectedEdgeKey) || null;
+    const selectedEntry = entries.find((entry) => entryKey(entry) === selectedTechKey) || null;
+    const selectedRequiresBonus = selectedEntry
+        ? resolveRequiresBonus(selectedEntry)
+        : "";
+    const selectedRequiresBonusChanged = Boolean(selectedEntry &&
+        selectedRequiresBonus.trim() !== selectedEntry.requiresBonus);
     return (<div className="blueprint-shell">
       <div className="blueprint-toolbar">
         <span className="blueprint-hint">
@@ -453,6 +462,7 @@ export default function TechBlueprintView({ entries, scope, baseNodes, positions
             const isTarget = wireDrag?.direction === "out" && wireDrag.candidate === entry;
             const isSource = wireDrag?.direction === "in" && wireDrag.candidate === entry;
             const dependencies = resolveDependencies(entry);
+            const requiresBonus = resolveRequiresBonus(entry);
             const accent = TIER_ACCENTS[((entry.tier % TIER_ACCENTS.length) + TIER_ACCENTS.length) %
                 TIER_ACCENTS.length];
             return (<div key={entryKey(entry)} className={`blueprint-node ${isSelected ? "selected" : ""} ${entry.patch ? "is-patch" : ""} ${isTarget ? "is-link-target" : ""} ${isSource ? "is-link-source" : ""}`} style={{
@@ -482,6 +492,11 @@ export default function TechBlueprintView({ entries, scope, baseNodes, positions
                     bonuses: entryBonuses(entry).length
                 })}
                   </span>
+                  {requiresBonus && (<span className="blueprint-node-requirement" title={t("需要前置奖励：{bonus}", {
+                        bonus: requiresBonus
+                    })}>
+                      {t("需要奖励：{bonus}", { bonus: requiresBonus })}
+                    </span>)}
                 </div>
                 <span className="blueprint-pin-caption caption-left">
                   {t("前置依赖")}
@@ -501,5 +516,31 @@ export default function TechBlueprintView({ entries, scope, baseNodes, positions
         })}
         </div>
       </div>
+
+      {selectedEntry && (<div className="blueprint-requires-inspector" onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
+          <div className="blueprint-inspector-title">
+            <div>
+              <span className="eyebrow">TECH REQUIREMENT</span>
+              <strong>{localizedName(selectedEntry)}</strong>
+            </div>
+            <code>{selectedEntry.name}</code>
+          </div>
+          <label className="blueprint-requires-field">
+            <span>{t("前置奖励（requiresBonus）")}</span>
+            <div className="blueprint-requires-input-row">
+              <input list="blueprint-requires-bonus-options" value={selectedRequiresBonus} placeholder={t("留空表示不需要前置奖励")} onChange={(event) => onChangeRequiresBonus(selectedEntry.name, event.target.value)}/>
+              {selectedRequiresBonus && (<button type="button" title={t("清除前置奖励")} aria-label={t("清除前置奖励")} onClick={() => onChangeRequiresBonus(selectedEntry.name, "")}>
+                  <X size={12}/>
+                </button>)}
+            </div>
+            <datalist id="blueprint-requires-bonus-options">
+              {bonusOptions.map((bonusName) => (<option value={bonusName} key={bonusName}/>))}
+            </datalist>
+          </label>
+          <p>
+            {t("玩家帝国需先拥有该 Bonus 才能看到并研究此科技；留空表示无前置奖励。")}
+          </p>
+          {selectedRequiresBonusChanged && (<em className="blueprint-inspector-dirty">{t("有未保存修改")}</em>)}
+        </div>)}
     </div>);
 }

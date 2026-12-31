@@ -1,4 +1,4 @@
-import type { FleetCatalog, FleetDeletePayload, FleetDeleteResult, FleetSavePayload, FleetSaveResult, LoadedJsonFile, LoadedTextFile, GameLanguageFile, CopiedModuleDefinition, CrewPreviewWindowState, MergeExportOptions, MergeExportResult, MergePlan, ModuleCatalog, ModulePasteResult, ModuleOrganizationResult, ModulePreviewWindowState, PreviewResources, ProjectSummary, SaveResult, TechBonusCatalog, TextSaveResult, WorkspaceState } from "./types";
+import type { FleetCatalog, FleetDeletePayload, FleetDeleteResult, FleetSavePayload, FleetSaveResult, LoadedJsonFile, LoadedTextFile, GameLanguageFile, CopiedModuleDefinition, ImageLibraryItem, CrewPreviewWindowState, MergeExportOptions, MergeExportResult, MergePlan, ModuleCatalog, ModulePasteResult, ModuleOrganizationResult, ModulePreviewWindowState, PreviewResources, ProjectSummary, SaveResult, TechBonusCatalog, TextSaveResult, WorkspaceState } from "./types";
 declare global {
     interface Window {
         acbricStudio: {
@@ -37,6 +37,7 @@ declare global {
             getTechBonusCatalog(): Promise<TechBonusCatalog>;
             loadGameLanguageFiles(): Promise<GameLanguageFile[]>;
             resolveAsset(assetName: string): Promise<string>;
+            getImageLibrary(): Promise<ImageLibraryItem[]>;
             analyzeMerge(): Promise<MergePlan>;
             chooseMergeOutput(): Promise<string | null>;
             exportMerge(options: MergeExportOptions): Promise<MergeExportResult>;

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { enMessages } from "./en-US";
+import editorTexts from "../../texts/editor-texts.json";
 export type AppLanguage = "zh" | "en";
 export interface AppLanguageOption {
     id: AppLanguage;
@@ -10,6 +10,11 @@ export const APP_LANGUAGE_OPTIONS: AppLanguageOption[] = [
     { id: "en", label: "English" }
 ];
 const STORAGE_KEY = "acbric-language";
+interface UiTextEntry {
+    zh?: string;
+    en?: string;
+}
+const uiTextMessages = (editorTexts.ui || {}) as Record<string, UiTextEntry>;
 let activeLanguage: AppLanguage = "zh";
 export function getActiveLanguage(): AppLanguage {
     return activeLanguage;
@@ -21,10 +26,13 @@ function interpolate(template: string, params?: Record<string, string | number>)
     return template.replace(/\{(\w+)\}/g, (match, key) => key in params ? String(params[key]) : match);
 }
 export function translate(text: string, params?: Record<string, string | number>): string {
-    const translated = activeLanguage === "en" && enMessages[text] !== undefined
-        ? enMessages[text]
+    const entry = uiTextMessages[text];
+    const template = entry
+        ? activeLanguage === "en"
+            ? entry.en || entry.zh || text
+            : entry.zh || entry.en || text
         : text;
-    return interpolate(translated, params);
+    return interpolate(template, params);
 }
 interface I18nContextValue {
     language: AppLanguage;

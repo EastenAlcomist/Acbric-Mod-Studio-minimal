@@ -1,23 +1,23 @@
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-const editorTheme = EditorView.theme({
+const editorBaseSpec = {
     "&": {
         color: "var(--monokai-text, #fcfcfa)",
         backgroundColor: "var(--monokai-background, #2d2a2e)"
     },
     ".cm-content": {
-        caretColor: "var(--monokai-yellow, #ffd866)",
+        caretColor: "var(--editor-caret, var(--monokai-yellow, #ffd866))",
         fontFamily: '"Cascadia Code", "JetBrains Mono", Consolas, monospace'
     },
     ".cm-cursor, .cm-dropCursor": {
-        borderLeftColor: "var(--monokai-yellow, #ffd866)"
+        borderLeftColor: "var(--editor-caret, var(--monokai-yellow, #ffd866))"
     },
     "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
-        backgroundColor: "var(--monokai-selection, #5b595c)"
+        backgroundColor: "var(--editor-selection, var(--monokai-selection, #5b595c))"
     },
     ".cm-gutters": {
-        color: "var(--monokai-comment, #727072)",
+        color: "var(--editor-gutter, var(--monokai-comment, #727072))",
         backgroundColor: "var(--monokai-background-deep, #221f22)",
         borderRight: "1px solid var(--monokai-border-soft, #403e41)"
     },
@@ -45,40 +45,82 @@ const editorTheme = EditorView.theme({
         color: "var(--monokai-background-dark, #19181a)",
         backgroundColor: "var(--monokai-yellow, #ffd866)"
     }
-}, { dark: true });
+};
+const darkEditorTheme = EditorView.theme(editorBaseSpec, { dark: true });
+const lightEditorTheme = EditorView.theme(editorBaseSpec, { dark: false });
 const syntaxTheme = HighlightStyle.define([
     {
         tag: tags.comment,
-        color: "var(--monokai-comment, #727072)",
+        color: "var(--editor-comment, var(--monokai-comment, #727072))",
         fontStyle: "italic"
     },
-    { tag: tags.keyword, color: "var(--monokai-pink, #ff6188)" },
-    { tag: tags.operator, color: "var(--monokai-pink, #ff6188)" },
-    { tag: tags.string, color: "var(--monokai-yellow, #ffd866)" },
-    { tag: tags.number, color: "var(--monokai-purple, #ab9df2)" },
-    { tag: tags.bool, color: "var(--monokai-purple, #ab9df2)" },
-    { tag: tags.null, color: "var(--monokai-purple, #ab9df2)" },
+    {
+        tag: tags.keyword,
+        color: "var(--editor-keyword, var(--monokai-pink, #ff6188))"
+    },
+    {
+        tag: tags.operator,
+        color: "var(--editor-keyword, var(--monokai-pink, #ff6188))"
+    },
+    {
+        tag: tags.string,
+        color: "var(--editor-string, var(--monokai-yellow, #ffd866))"
+    },
+    {
+        tag: tags.number,
+        color: "var(--editor-number, var(--monokai-purple, #ab9df2))"
+    },
+    {
+        tag: tags.bool,
+        color: "var(--editor-bool, var(--editor-number, var(--monokai-purple, #ab9df2)))"
+    },
+    {
+        tag: tags.null,
+        color: "var(--editor-bool, var(--editor-number, var(--monokai-purple, #ab9df2)))"
+    },
     {
         tag: tags.propertyName,
-        color: "var(--monokai-cyan, #78dce8)"
+        color: "var(--editor-property, var(--monokai-cyan, #78dce8))"
     },
-    { tag: tags.variableName, color: "var(--monokai-text, #fcfcfa)" },
-    { tag: tags.typeName, color: "var(--monokai-green, #a9dc76)" },
-    { tag: tags.className, color: "var(--monokai-green, #a9dc76)" },
+    {
+        tag: tags.variableName,
+        color: "var(--editor-variable, var(--monokai-text, #fcfcfa))"
+    },
+    {
+        tag: tags.typeName,
+        color: "var(--editor-type, var(--monokai-green, #a9dc76))"
+    },
+    {
+        tag: tags.className,
+        color: "var(--editor-type, var(--monokai-green, #a9dc76))"
+    },
     {
         tag: tags.punctuation,
-        color: "var(--monokai-muted, #c1c0c0)"
+        color: "var(--editor-punctuation, var(--monokai-muted, #c1c0c0))"
     },
-    { tag: tags.bracket, color: "var(--monokai-text, #fcfcfa)" },
+    {
+        tag: tags.bracket,
+        color: "var(--editor-bracket, var(--editor-variable, var(--monokai-text, #fcfcfa)))"
+    },
     {
         tag: tags.link,
-        color: "var(--monokai-cyan, #78dce8)",
+        color: "var(--editor-property, var(--monokai-cyan, #78dce8))",
         textDecoration: "underline"
     },
     {
         tag: tags.invalid,
-        color: "var(--monokai-pink, #ff6188)",
+        color: "var(--editor-invalid, var(--monokai-pink, #ff6188))",
         textDecoration: "underline"
     }
 ]);
-export const monokaiTheme = [editorTheme, syntaxHighlighting(syntaxTheme)];
+export const monokaiTheme = [
+    darkEditorTheme,
+    syntaxHighlighting(syntaxTheme)
+];
+export const lightMonokaiTheme = [
+    lightEditorTheme,
+    syntaxHighlighting(syntaxTheme)
+];
+export function getCodeEditorTheme(variant: string | undefined) {
+    return variant === "light" ? lightMonokaiTheme : monokaiTheme;
+}

@@ -42,6 +42,15 @@ export interface ImageSummary {
     modifiedAt: string;
     url: string;
 }
+export interface ImageLibraryItem {
+    id: string;
+    name: string;
+    fileName: string;
+    relativePath: string;
+    directory: string;
+    url: string;
+    source: "mod" | "game";
+}
 export interface TextFileSummary {
     relativePath: string;
     fileName: string;
