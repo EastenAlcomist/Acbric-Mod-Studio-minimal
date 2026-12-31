@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LoaderCircle, Pause, Play, RotateCcw, X } from "lucide-react";
+import { Flame, LoaderCircle, Pause, Play, RotateCcw, X } from "lucide-react";
 import type { ProjectSummary, SpriteRect } from "../types";
+import { EMPTY_PARTICLE_LIBRARY, ParticleSimulation, loadParticleLibrary, parseParticleEmitters, readStoredParticleVisibility, selectSkeletalEmitters, storeParticleVisibility, type ParticleEmitter, type ParticleLibrary } from "../lib/animationParticles";
 import { useResizableColumns } from "../lib/useResizableColumns";
 import ColumnResizer from "./ColumnResizer";
 import { translate as tr, useI18n } from "../lib/i18n";
@@ -20,6 +21,7 @@ interface FrameAnimationClip {
     dy: number;
     loop: boolean;
     frames: SpriteRect[];
+    emitters: ParticleEmitter[];
 }
 interface PartMotion {
     name: string;
@@ -43,6 +45,8 @@ interface SkeletalAnimationClip {
     appearanceImages: Array<SpriteRect & {
         part: string;
         side: string;
+        emitters: ParticleEmitter[];
+        deadEmitters: ParticleEmitter[];
     }>;
     parts: PartMotion[];
     spritesheet: string;
@@ -59,6 +63,39 @@ function stringArray(value: unknown): string[] {
     return Array.isArray(value)
         ? value.filter((item): item is string => typeof item === "string")
         : [];
+}
+function collectClipEmitterTypes(clips: PreviewClip[]): string[] {
+    const names = new Set<string>();
+    for (const clip of clips) {
+        if (clip.kind === "frames") {
+            clip.emitters.forEach((emitter) => names.add(emitter.type));
+        }
+        else {
+            clip.appearanceImages.forEach((image) => {
+                image.emitters.forEach((emitter) => names.add(emitter.type));
+                image.deadEmitters.forEach((emitter) => names.add(emitter.type));
+            });
+        }
+    }
+    return [...names];
+}
+function clipEmitterTypes(clip: PreviewClip | null): string[] {
+    if (!clip) {
+        return [];
+    }
+    const names = new Set<string>();
+    if (clip.kind === "frames") {
+        clip.emitters.forEach((emitter) => names.add(emitter.type));
+        return [...names];
+    }
+    const partNames = new Set(clip.parts.map((part) => part.name));
+    clip.appearanceImages
+        .filter((image) => image.side === clip.side && partNames.has(image.part))
+        .forEach((image) => {
+        selectSkeletalEmitters(image.emitters, image.deadEmitters, clip.label)
+            .forEach((emitter) => names.add(emitter.type));
+    });
+    return [...names];
 }
 function makeFrameClips(frameAnimations: Record<string, unknown>): FrameAnimationClip[] {
     const clips: FrameAnimationClip[] = [];
@@ -91,7 +128,8 @@ function makeFrameClips(frameAnimations: Record<string, unknown>): FrameAnimatio
             dx: Number(animation.dx || 0),
             dy: Number(animation.dy || 0),
             loop: animation.loop !== false,
-            frames
+            frames,
+            emitters: parseParticleEmitters(animation.emitters)
         });
     }
     return clips;
@@ -112,7 +150,9 @@ function makeSkeletalClips(bundle: Record<string, unknown>, appearance: Record<s
             h: Number(image.h || 1),
             flipped: image.flipped === true,
             part: String(image.part || ""),
-            side: String(image.side || "")
+            side: String(image.side || ""),
+            emitters: parseParticleEmitters(image.emitters),
+            deadEmitters: parseParticleEmitters(image.deadEmitters)
         }))
         : [];
     if (!Array.isArray(bundle.animations) || typeof appearance.spritesheet !== "string") {
@@ -193,17 +233,25 @@ export default function AnimationPreviewModal({ project, entityType, entityData,
     const { t } = useI18n();
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const wrapperRef = useRef<HTMLDivElement>(null);
+    const lastFrameRef = useRef(0);
+    const simulationRef = useRef<ParticleSimulation | null>(null);
+    if (!simulationRef.current) {
+        simulationRef.current = new ParticleSimulation();
+    }
     const [clips, setClips] = useState<PreviewClip[]>([]);
+    const [particleLibrary, setParticleLibrary] = useState<ParticleLibrary>(EMPTY_PARTICLE_LIBRARY);
     const [selectedClipId, setSelectedClipId] = useState("");
     const [assetUrls, setAssetUrls] = useState<Record<string, string>>({});
     const [loadedImages, setLoadedImages] = useState<Record<string, HTMLImageElement>>({});
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState("");
     const [playing, setPlaying] = useState(true);
+    const [showParticles, setShowParticles] = useState(readStoredParticleVisibility);
     const [resetToken, setResetToken] = useState(0);
     const [canvasSize, setCanvasSize] = useState({ width: 640, height: 480 });
     const clipColumns = useResizableColumns("acbric-layout:animation-clips", [210], [150], [360]);
     const selectedClip = clips.find((clip) => clip.id === selectedClipId) || clips[0] || null;
+    const activeEmitterTypes = useMemo(() => clipEmitterTypes(selectedClip), [selectedClip]);
     const assetSourceNames = useMemo(() => {
         const names = new Set<string>();
         for (const clip of clips) {
@@ -214,12 +262,17 @@ export default function AnimationPreviewModal({ project, entityType, entityData,
                 names.add(clip.spritesheet);
             }
         }
+        for (const sheetName of particleLibrary.sheetNames) {
+            names.add(sheetName);
+        }
         return [...names];
-    }, [clips]);
+    }, [clips, particleLibrary]);
     useEffect(() => {
         let isCancelled = false;
         setLoading(true);
         setLoadError("");
+        setParticleLibrary(EMPTY_PARTICLE_LIBRARY);
+        simulationRef.current?.reset();
         async function loadClips() {
             let appearanceData: Record<string, unknown> | null = null;
             if (entityType.toLowerCase() === "animationappearance") {
@@ -242,30 +295,34 @@ export default function AnimationPreviewModal({ project, entityType, entityData,
             if (!appearanceData) {
                 throw new Error(tr("没有找到与该条目关联的 AnimationAppearance。"));
             }
+            let nextClips: PreviewClip[] = [];
             const frameAnimations = asObject(appearanceData.frameAnimations);
             if (frameAnimations) {
-                const frameClips = makeFrameClips(frameAnimations);
-                if (frameClips.length === 0) {
+                nextClips = makeFrameClips(frameAnimations);
+                if (nextClips.length === 0) {
                     throw new Error(tr("frameAnimations 中没有可预览的帧。"));
                 }
-                return frameClips;
             }
-            let bundleData = entityType.toLowerCase() === "animationbundle" ? entityData : null;
-            if (!bundleData && typeof appearanceData.bundle === "string") {
-                bundleData = await findNamedEntity(project, "AnimationBundle", appearanceData.bundle);
+            else {
+                let bundleData = entityType.toLowerCase() === "animationbundle" ? entityData : null;
+                if (!bundleData && typeof appearanceData.bundle === "string") {
+                    bundleData = await findNamedEntity(project, "AnimationBundle", appearanceData.bundle);
+                }
+                if (!bundleData) {
+                    throw new Error(tr("动画外观引用的 AnimationBundle 无法读取。"));
+                }
+                nextClips = makeSkeletalClips(bundleData, appearanceData);
+                if (nextClips.length === 0) {
+                    throw new Error(tr("AnimationBundle 中没有可预览的动画部件。"));
+                }
             }
-            if (!bundleData) {
-                throw new Error(tr("动画外观引用的 AnimationBundle 无法读取。"));
-            }
-            const skeletalClips = makeSkeletalClips(bundleData, appearanceData);
-            if (skeletalClips.length === 0) {
-                throw new Error(tr("AnimationBundle 中没有可预览的动画部件。"));
-            }
-            return skeletalClips;
+            const library = await loadParticleLibrary(collectClipEmitterTypes(nextClips));
+            return { clips: nextClips, particleLibrary: library };
         }
         loadClips()
-            .then((nextClips) => {
+            .then(({ clips: nextClips, particleLibrary: library }) => {
             if (!isCancelled) {
+                setParticleLibrary(library);
                 setClips(nextClips);
                 const preferredClip = nextClips.find((clip) => clip.label === "STANDING") ||
                     nextClips[0];
@@ -344,6 +401,17 @@ export default function AnimationPreviewModal({ project, entityType, entityData,
         };
     }, [assetUrls]);
     useEffect(() => {
+        simulationRef.current?.reset();
+    }, [selectedClipId, resetToken]);
+    useEffect(() => {
+        storeParticleVisibility(showParticles);
+    }, [showParticles]);
+    useEffect(() => {
+        if (!showParticles) {
+            simulationRef.current?.reset();
+        }
+    }, [showParticles]);
+    useEffect(() => {
         const canvas = canvasRef.current;
         if (!canvas || !selectedClip) {
             return;
@@ -360,14 +428,19 @@ export default function AnimationPreviewModal({ project, entityType, entityData,
         const context: CanvasRenderingContext2D = drawingContext;
         context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
         context.imageSmoothingEnabled = false;
+        const simulation = simulationRef.current;
         let animationFrameId = 0;
         const startedAt = performance.now();
+        lastFrameRef.current = performance.now();
         function draw(now: number) {
             context.clearRect(0, 0, canvasSize.width, canvasSize.height);
-            const elapsed = now - startedAt;
+            const elapsed = Math.max(0, now - startedAt);
+            const delta = Math.min(100, Math.max(0, now - lastFrameRef.current));
+            lastFrameRef.current = now;
+            const simDelta = playing ? delta : 0;
             if (selectedClip.kind === "frames") {
                 const image = loadedImages[selectedClip.src];
-                const rawFrameIndex = Math.floor(elapsed / Math.max(30, selectedClip.interval));
+                const rawFrameIndex = Math.max(0, Math.floor(elapsed / Math.max(30, selectedClip.interval)));
                 const frameIndex = selectedClip.loop
                     ? rawFrameIndex % selectedClip.frames.length
                     : Math.min(selectedClip.frames.length - 1, rawFrameIndex);
@@ -395,6 +468,23 @@ export default function AnimationPreviewModal({ project, entityType, entityData,
                     context.fillStyle = "#edd8cb";
                     context.font = "12px system-ui";
                     context.fillText(tr("缺少图集 {source}", { source: selectedClip.src }), destinationX + 8, destinationY + 18);
+                }
+                if (showParticles && simulation) {
+                    if (simDelta > 0) {
+                        for (const emitter of selectedClip.emitters) {
+                            if (emitter.freq > 0 &&
+                                Math.random() < Math.min(1, emitter.freq * simDelta)) {
+                                simulation.emit(emitter, particleLibrary, emitter.x - selectedClip.dx, emitter.y - selectedClip.dy);
+                            }
+                        }
+                        simulation.tick(simDelta);
+                    }
+                    simulation.draw(context, {
+                        originX: destinationX,
+                        originY: destinationY,
+                        scale,
+                        images: loadedImages
+                    });
                 }
             }
             else {
@@ -451,6 +541,43 @@ export default function AnimationPreviewModal({ project, entityType, entityData,
                     context.drawImage(sourceImage, Number(posedPart.image.x || 0), Number(posedPart.image.y || 0), imageWidth, imageHeight, (-imageWidth * scale) / 2, (-imageHeight * scale) / 2, imageWidth * scale, imageHeight * scale);
                     context.restore();
                 }
+                if (showParticles && simulation) {
+                    if (simDelta > 0) {
+                        for (const posedPart of poseParts) {
+                            if (!posedPart.image) {
+                                continue;
+                            }
+                            const imageWidth = Number(posedPart.image.w || 1);
+                            const imageHeight = Number(posedPart.image.h || 1);
+                            const emitters = selectSkeletalEmitters(posedPart.image.emitters, posedPart.image.deadEmitters, selectedClip.label);
+                            if (emitters.length === 0) {
+                                continue;
+                            }
+                            const centerX = posedPart.x + imageWidth / 2;
+                            const centerY = posedPart.y + imageHeight / 2;
+                            const cosAngle = Math.cos(posedPart.angle);
+                            const sinAngle = Math.sin(posedPart.angle);
+                            for (const emitter of emitters) {
+                                if (emitter.freq <= 0 ||
+                                    Math.random() >= Math.min(1, emitter.freq * simDelta)) {
+                                    continue;
+                                }
+                                const localX = emitter.x - imageWidth / 2;
+                                const localY = emitter.y - imageHeight / 2;
+                                const worldX = centerX + cosAngle * localX - sinAngle * localY;
+                                const worldY = centerY + sinAngle * localX + cosAngle * localY;
+                                simulation.emit(emitter, particleLibrary, worldX, worldY);
+                            }
+                        }
+                        simulation.tick(simDelta);
+                    }
+                    simulation.draw(context, {
+                        originX: offsetX - minX * scale,
+                        originY: offsetY - minY * scale,
+                        scale,
+                        images: loadedImages
+                    });
+                }
             }
             if (playing) {
                 animationFrameId = requestAnimationFrame(draw);
@@ -461,9 +588,11 @@ export default function AnimationPreviewModal({ project, entityType, entityData,
     }, [
         canvasSize,
         loadedImages,
+        particleLibrary,
         playing,
         resetToken,
-        selectedClip
+        selectedClip,
+        showParticles
     ]);
     return (<div className="modal-backdrop" onMouseDown={onClose}>
       <section className="animation-preview-modal" onMouseDown={(event) => event.stopPropagation()}>
@@ -523,12 +652,20 @@ export default function AnimationPreviewModal({ project, entityType, entityData,
                   <RotateCcw size={14}/>
                   {t("重置")}
                 </button>
+                <button className={`button button-compact ${showParticles ? "button-active" : ""}`} title={t("显示或隐藏动画粒子效果")} aria-pressed={showParticles} onClick={() => setShowParticles((current) => !current)}>
+                  <Flame size={14}/>
+                  {t("粒子效果")}
+                </button>
                 <span>
                   {selectedClip?.kind === "frames"
                 ? t("{interval} ms / 帧", {
                     interval: selectedClip.interval
                 })
                 : t("侧向 {side}", { side: selectedClip?.side || "-" })}
+                  {activeEmitterTypes.length > 0 &&
+                ` · ${t("粒子：{types}", {
+                    types: activeEmitterTypes.join(", ")
+                })}`}
                 </span>
               </div>
             </div>

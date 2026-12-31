@@ -6,6 +6,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const JSON5 = require("json5");
 const writeFileAtomic = require("write-file-atomic");
+const editorTexts = require("../texts/editor-texts.json");
 const { analyzeWorkspaceMerge, exportWorkspaceMerge, orderedProjects, setMergeLanguage } = require("./merge.cjs");
 const { buildEffectiveModules, collectSourceNames, readModuleRecords, writeModuleOrganization } = require("./modules.cjs");
 const DEMO_PROJECT_PATH = "C:\\Users\\AlchemistCat\\Downloads\\sp-kumon27\\Steamprogress蒸汽：进步(NEW)";
@@ -140,8 +141,26 @@ let modulePreviewState = null;
 let crewPreviewWindow = null;
 let crewPreviewState = null;
 let appLanguage = "zh";
-function appText(zh, en) {
-    return appLanguage === "en" ? en : zh;
+function interpolateEditorText(template, args) {
+    if (!Array.isArray(args) || args.length === 0) {
+        return template;
+    }
+    return template.replace(/\{(\d+)\}/gu, (match, index) => {
+        const position = Number(index);
+        return position < args.length ? String(args[position]) : match;
+    });
+}
+function resolveEditorText(key, language, args) {
+    const entry = editorTexts.ui && editorTexts.ui[key];
+    const template = entry
+        ? language === "en"
+            ? entry.en || entry.zh || key
+            : entry.zh || entry.en || key
+        : key;
+    return interpolateEditorText(template, args);
+}
+function appText(key, args) {
+    return resolveEditorText(key, appLanguage, args);
 }
 function pickLocalizedValue(localized, fallback) {
     if (!localized || typeof localized !== "object") {
@@ -170,7 +189,7 @@ function isPathInside(rootPath, candidatePath) {
 }
 function assertPathInside(rootPath, candidatePath) {
     if (!isPathInside(rootPath, candidatePath)) {
-        throw new Error(appText("请求的路径不在当前 Mod 工程内。", "The requested path is outside the current mod project."));
+        throw new Error(appText("请求的路径不在当前 Mod 工程内。"));
     }
 }
 function makeAssetUrl(filePath) {
@@ -216,7 +235,7 @@ async function rescanWorkspaceProjects() {
             return await scanProject(project.rootPath);
         }
         catch (error) {
-            throw new Error(`${appText("刷新 Mod 失败：", "Failed to refresh mod: ")}${project.displayName || project.rootPath}: ${error.message}`);
+            throw new Error(`${appText("刷新 Mod 失败：")}${project.displayName || project.rootPath}: ${error.message}`);
         }
     }));
     return setWorkspaceProjects(rescanResults, currentProjectPath);
@@ -397,7 +416,7 @@ async function scanProject(projectPath) {
     const absoluteProjectPath = path.resolve(projectPath);
     const projectStats = await fsPromises.stat(absoluteProjectPath);
     if (!projectStats.isDirectory()) {
-        throw new Error(appText("选择的 Mod 路径不是文件夹。", "The selected mod path is not a folder."));
+        throw new Error(appText("选择的 Mod 路径不是文件夹。"));
     }
     const issues = [];
     let issueSequence = 0;
@@ -454,7 +473,7 @@ async function scanProject(projectPath) {
                     duplicateKeys: []
                 };
             if (stringInfo.duplicateKeys.length > 0) {
-                issues.push(makeIssue(++issueSequence, "warning", "properties.duplicate-key", appText(`存在 ${stringInfo.duplicateKeys.length} 个重复的文本键，游戏最终读取值可能不是编辑器中看到的值。`, `${stringInfo.duplicateKeys.length} duplicate text keys found; the game may read a different value than shown in the editor.`), relativePath));
+                issues.push(makeIssue(++issueSequence, "warning", "properties.duplicate-key", appText("存在 {0} 个重复的文本键，游戏最终读取值可能不是编辑器中看到的值。", [stringInfo.duplicateKeys.length]), relativePath));
             }
             textFiles.push({
                 relativePath,
@@ -484,7 +503,7 @@ async function scanProject(projectPath) {
             compatibleFileCount += 1;
         }
         if (parsed.error) {
-            issues.push(makeIssue(++issueSequence, "error", "json.parse", appText(`JSON 无法解析：${parsed.error}`, `Unable to parse JSON: ${parsed.error}`), relativePath));
+            issues.push(makeIssue(++issueSequence, "error", "json.parse", appText("JSON 无法解析：{0}", [parsed.error]), relativePath));
         }
         if (isRootInfo && parsed.data) {
             infoData = parsed.data;
@@ -499,19 +518,19 @@ async function scanProject(projectPath) {
                 : "unknown";
         if (!parsed.error) {
             if (isEntityFolder && !Array.isArray(parsed.data)) {
-                issues.push(makeIssue(++issueSequence, "error", "entity.not-array", appText(`${directoryName} 下的实体文件最外层必须是数组。`, `Entity files under ${directoryName} must have an array at the top level.`), relativePath));
+                issues.push(makeIssue(++issueSequence, "error", "entity.not-array", appText("{0} 下的实体文件最外层必须是数组。", [directoryName]), relativePath));
             }
             if (isShipFolder && (Array.isArray(parsed.data) || typeof parsed.data !== "object")) {
-                issues.push(makeIssue(++issueSequence, "error", "ship.not-object", appText(`${directoryName} 中的设计文件最外层必须是单个对象。`, `Design files under ${directoryName} must be a single object at the top level.`), relativePath));
+                issues.push(makeIssue(++issueSequence, "error", "ship.not-object", appText("{0} 中的设计文件最外层必须是单个对象。", [directoryName]), relativePath));
             }
             if (isEntityFolder && Array.isArray(parsed.data)) {
                 parsed.data.forEach((item, index) => {
                     if (!item || typeof item !== "object" || Array.isArray(item)) {
-                        issues.push(makeIssue(++issueSequence, "error", "entity.item-not-object", appText(`第 ${index + 1} 项不是对象。`, `Item ${index + 1} is not an object.`), relativePath));
+                        issues.push(makeIssue(++issueSequence, "error", "entity.item-not-object", appText("第 {0} 项不是对象。", [index + 1]), relativePath));
                         return;
                     }
                     if (typeof item.name !== "string" || item.name.trim() === "") {
-                        issues.push(makeIssue(++issueSequence, "error", "entity.missing-name", appText(`第 ${index + 1} 项缺少字符串类型的 name。`, `Item ${index + 1} is missing a string "name" field.`), relativePath));
+                        issues.push(makeIssue(++issueSequence, "error", "entity.missing-name", appText("第 {0} 项缺少字符串类型的 name。", [index + 1]), relativePath));
                     }
                 });
             }
@@ -521,7 +540,7 @@ async function scanProject(projectPath) {
                 !Array.isArray(parsed.data)) {
                 for (const requiredField of ["name", "x", "y", "w", "h", "modules", "tiles", "crew"]) {
                     if (!(requiredField in parsed.data)) {
-                        issues.push(makeIssue(++issueSequence, "error", "ship.missing-required-field", appText(`舰船设计缺少游戏加载所需的字段 ${requiredField}。`, `Ship design is missing a field required by the game: ${requiredField}.`), relativePath, itemName(parsed.data, fileName)));
+                        issues.push(makeIssue(++issueSequence, "error", "ship.missing-required-field", appText("舰船设计缺少游戏加载所需的字段 {0}。", [requiredField]), relativePath, itemName(parsed.data, fileName)));
                     }
                 }
             }
@@ -544,23 +563,23 @@ async function scanProject(projectPath) {
         folderCounts.set(directoryName, (folderCounts.get(directoryName) || 0) + 1);
     }
     if (!infoData) {
-        issues.push(makeIssue(++issueSequence, "error", "project.info-missing", appText("根目录缺少可读取的 info.json。", "The root folder is missing a readable info.json.")));
+        issues.push(makeIssue(++issueSequence, "error", "project.info-missing", appText("根目录缺少可读取的 info.json。")));
     }
     else {
         if (typeof infoData.id !== "string" || infoData.id.trim() === "") {
-            issues.push(makeIssue(++issueSequence, "error", "project.info-id-missing", appText("info.json 缺少字符串类型的 id。", "info.json is missing a string id field."), "info.json"));
+            issues.push(makeIssue(++issueSequence, "error", "project.info-id-missing", appText("info.json 缺少字符串类型的 id。"), "info.json"));
         }
         if (!infoData.name || typeof infoData.name !== "object") {
-            issues.push(makeIssue(++issueSequence, "error", "project.info-name-missing", appText("info.json 缺少多语言 name 对象。", "info.json is missing a localized name object."), "info.json"));
+            issues.push(makeIssue(++issueSequence, "error", "project.info-name-missing", appText("info.json 缺少多语言 name 对象。"), "info.json"));
         }
         if (!infoData.description || typeof infoData.description !== "object") {
-            issues.push(makeIssue(++issueSequence, "warning", "project.info-description-missing", appText("info.json 缺少多语言 description 对象。", "info.json is missing a localized description object."), "info.json"));
+            issues.push(makeIssue(++issueSequence, "warning", "project.info-description-missing", appText("info.json 缺少多语言 description 对象。"), "info.json"));
         }
     }
     const rootLogo = images.find((image) => image.relativePath.toLowerCase() === "logo.png");
     const nestedLogo = images.find((image) => image.relativePath.toLowerCase() === "images/logo.png");
     if (!rootLogo && !nestedLogo) {
-        issues.push(makeIssue(++issueSequence, "warning", "project.logo-missing", appText("未找到根目录或 images 目录中的 logo.png。", "No logo.png was found in the root or images folder.")));
+        issues.push(makeIssue(++issueSequence, "warning", "project.logo-missing", appText("未找到根目录或 images 目录中的 logo.png。")));
     }
     jsonFiles.sort((left, right) => left.relativePath.localeCompare(right.relativePath, "zh-CN"));
     textFiles.sort((left, right) => left.relativePath.localeCompare(right.relativePath, "zh-CN"));
@@ -713,18 +732,22 @@ function resolveGameDataRoot(candidatePath) {
 function findDataRoot(gamePath) {
     return resolveGameDataRoot(gamePath) || gamePath || "";
 }
-async function scanImageResources(rootPath) {
+async function scanImageResources(rootPath, options = {}) {
     if (!rootPath || !fs.existsSync(rootPath)) {
         return new Map();
     }
     const files = await walkFiles(rootPath);
+    const imageFiles = files.filter((filePath) => IMAGE_EXTENSIONS.has(path.extname(filePath).toLowerCase()));
+    const ignoredStems = options.excludeGeneratedGameImages
+        ? collectGeneratedGameImageStems(imageFiles, options.spritesheetBundles || [])
+        : new Set();
     const imagesByName = new Map();
-    for (const filePath of files) {
+    for (const filePath of imageFiles) {
         const extension = path.extname(filePath).toLowerCase();
-        if (!IMAGE_EXTENSIONS.has(extension)) {
+        const stem = path.basename(filePath, extension).toLowerCase();
+        if (ignoredStems.has(stem)) {
             continue;
         }
-        const stem = path.basename(filePath, extension).toLowerCase();
         if (!imagesByName.has(stem)) {
             imagesByName.set(stem, {
                 absolutePath: filePath,
@@ -733,6 +756,76 @@ async function scanImageResources(rootPath) {
         }
     }
     return imagesByName;
+}
+const GENERATED_IMAGE_TIME_SUFFIXES = [
+    "DAY",
+    "NIGHT",
+    "DAWN",
+    "DUSK",
+    "SNOW",
+    "RAIN",
+    "FOG",
+    "STORM"
+];
+const GENERATED_IMAGE_SUFFIXES = [
+    ...GENERATED_IMAGE_TIME_SUFFIXES,
+    "BLUEPRINT",
+    "DAMAGED",
+    "FRAGMENTS"
+];
+function collectGeneratedGameImageStems(imageFilePaths, spritesheetBundles) {
+    const imageStems = imageFilePaths.map((filePath) => {
+        const extension = path.extname(filePath);
+        const stem = path.basename(filePath, extension);
+        return { stem, lower: stem.toLowerCase() };
+    });
+    const allStems = new Set(imageStems.map((entry) => entry.lower));
+    const generated = new Set();
+    for (const bundle of spritesheetBundles || []) {
+        if (!bundle || typeof bundle !== "object") {
+            continue;
+        }
+        const name = typeof bundle.name === "string" ? bundle.name : "";
+        const bump = typeof bundle.bump === "string" ? bundle.bump : "";
+        const fragments = typeof bundle.fragments === "string" ? bundle.fragments : "";
+        if (!name || !bump) {
+            continue;
+        }
+        for (const suffix of GENERATED_IMAGE_TIME_SUFFIXES) {
+            generated.add((name + suffix).toLowerCase());
+        }
+        generated.add((name + "BLUEPRINT").toLowerCase());
+        if (fragments) {
+            generated.add((name + "FRAGMENTS").toLowerCase());
+            generated.add((bump + "FRAGMENTS").toLowerCase());
+            generated.add((name + "DAMAGED").toLowerCase());
+            generated.add((bump + "DAMAGED").toLowerCase());
+            for (const suffix of GENERATED_IMAGE_TIME_SUFFIXES) {
+                generated.add((name + "DAMAGED" + suffix).toLowerCase());
+            }
+        }
+    }
+    let changed = true;
+    while (changed) {
+        changed = false;
+        for (const entry of imageStems) {
+            if (generated.has(entry.lower)) {
+                continue;
+            }
+            for (const suffix of GENERATED_IMAGE_SUFFIXES) {
+                if (!entry.stem.endsWith(suffix) || entry.stem.length <= suffix.length) {
+                    continue;
+                }
+                const base = entry.stem.slice(0, -suffix.length).toLowerCase();
+                if (allStems.has(base) || generated.has(base)) {
+                    generated.add(entry.lower);
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    }
+    return generated;
 }
 async function loadGameResources(gameDataPath) {
     let normalizedPath = resolveGameDataRoot(gameDataPath);
@@ -766,7 +859,10 @@ async function loadGameResources(gameDataPath) {
         resources: {
             modules: effectiveModules.definitions,
             moduleRecords,
-            imageByName: await scanImageResources(normalizedPath),
+            imageByName: await scanImageResources(normalizedPath, {
+                excludeGeneratedGameImages: true,
+                spritesheetBundles: [...spritesheetBundles.values()]
+            }),
             spriteBundleBumps
         }
     };
@@ -1358,7 +1454,7 @@ function safeModuleFileName(moduleName) {
 }
 function resolveProjectFile(relativePath) {
     if (!currentProjectPath) {
-        throw new Error(appText("尚未打开 Mod 工程。", "No mod project is open yet."));
+        throw new Error(appText("尚未打开 Mod 工程。"));
     }
     const absolutePath = path.resolve(currentProjectPath, relativePath);
     assertPathInside(currentProjectPath, absolutePath);
@@ -1786,7 +1882,7 @@ async function listGameFleetDesigns(gameDataRoot, directoryName) {
 }
 async function buildFleetCatalog() {
     if (!currentProjectPath) {
-        throw new Error(appText("尚未打开 Mod 工程。", "No mod project is open yet."));
+        throw new Error(appText("尚未打开 Mod 工程。"));
     }
     const gameDataRoot = resolveGameDataRoot(currentGameDataPath);
     const projectStrategyFolder = await readFleetStrategyFolder(currentProjectPath, "ConstructionStrategy");
@@ -1901,7 +1997,7 @@ function registerIpcHandlers() {
     ipcMain.handle("project:open", async () => {
         await initialLoadPromise;
         const result = await dialog.showOpenDialog(mainWindow, {
-            title: appText("选择 ACtS Mod 文件夹", "Choose an ACtS Mod Folder"),
+            title: appText("选择 ACtS Mod 文件夹"),
             properties: ["openDirectory"]
         });
         if (result.canceled || result.filePaths.length === 0) {
@@ -1943,7 +2039,7 @@ function registerIpcHandlers() {
     ipcMain.handle("workspace:open", async () => {
         await initialLoadPromise;
         const result = await dialog.showOpenDialog(mainWindow, {
-            title: appText("选择包含多个 Mod 的文件夹，或直接选择一个 Mod", "Choose a folder containing multiple mods, or select a single mod"),
+            title: appText("选择包含多个 Mod 的文件夹，或直接选择一个 Mod"),
             properties: ["openDirectory"]
         });
         if (result.canceled || result.filePaths.length === 0) {
@@ -1951,7 +2047,7 @@ function registerIpcHandlers() {
         }
         const modDirectories = await findModDirectories(result.filePaths[0]);
         if (modDirectories.length === 0) {
-            throw new Error(appText("所选目录中没有包含 info.json 的 Mod 文件夹。", "No mod folder containing info.json was found in the selected directory."));
+            throw new Error(appText("所选目录中没有包含 info.json 的 Mod 文件夹。"));
         }
         const projects = await Promise.all(modDirectories.map((directoryPath) => scanProject(directoryPath)));
         const active = await setWorkspaceProjects(projects, result.filePaths[0] === modDirectories[0]
@@ -1963,7 +2059,7 @@ function registerIpcHandlers() {
     ipcMain.handle("workspace:add", async () => {
         await initialLoadPromise;
         const result = await dialog.showOpenDialog(mainWindow, {
-            title: appText("添加一个 Mod 到当前工作区", "Add a Mod to the Current Workspace"),
+            title: appText("添加一个 Mod 到当前工作区"),
             properties: ["openDirectory"]
         });
         if (result.canceled || result.filePaths.length === 0) {
@@ -1982,7 +2078,7 @@ function registerIpcHandlers() {
         await initialLoadPromise;
         const project = workspaceProjects.find((workspaceProject) => workspaceProject.rootPath === rootPath);
         if (!project) {
-            throw new Error(appText("该 Mod 不在当前工作区中。", "That mod is not in the current workspace."));
+            throw new Error(appText("该 Mod 不在当前工作区中。"));
         }
         currentProjectPath = project.rootPath;
         activeProject = project;
@@ -2005,7 +2101,7 @@ function registerIpcHandlers() {
     });
     ipcMain.handle("project:choose-game-data", async () => {
         const result = await dialog.showOpenDialog(mainWindow, {
-            title: appText("选择游戏目录或其中的 data 文件夹", "Choose the Game Folder or Its data Folder"),
+            title: appText("选择游戏目录或其中的 data 文件夹"),
             properties: ["openDirectory"]
         });
         if (result.canceled || result.filePaths.length === 0) {
@@ -2013,7 +2109,7 @@ function registerIpcHandlers() {
         }
         const dataRoot = resolveGameDataRoot(result.filePaths[0]);
         if (!dataRoot) {
-            throw new Error(appText("所选目录中没有 data/ModuleType，未保存游戏数据路径。", "data/ModuleType was not found in the selected directory; the game data path was not saved."));
+            throw new Error(appText("所选目录中没有 data/ModuleType，未保存游戏数据路径。"));
         }
         currentGameDataPath = dataRoot;
         cachedGameResources = null;
@@ -2032,7 +2128,7 @@ function registerIpcHandlers() {
         const parsed = parseJsonText(text);
         const stat = await fsPromises.stat(absolutePath);
         if (parsed.error) {
-            throw new Error(appText(`JSON 解析失败：${parsed.error}`, `Unable to parse JSON: ${parsed.error}`));
+            throw new Error(appText("JSON 解析失败：{0}", [parsed.error]));
         }
         return {
             data: parsed.data,
@@ -2049,7 +2145,7 @@ function registerIpcHandlers() {
         if (payload.expectedHash && fileHash(currentText) !== payload.expectedHash) {
             return {
                 conflict: true,
-                message: appText("文件已在编辑器外被修改。请重新载入后再保存。", "The file was modified outside the editor. Reload it before saving.")
+                message: appText("文件已在编辑器外被修改。请重新载入后再保存。")
             };
         }
         const isJsonContainer = payload.data !== null &&
@@ -2057,7 +2153,7 @@ function registerIpcHandlers() {
             (Array.isArray(payload.data) ||
                 Object.getPrototypeOf(payload.data) === Object.prototype);
         if (!isJsonContainer) {
-            throw new Error(appText("保存内容必须是 JSON 对象或数组。", "Saved content must be a JSON object or array."));
+            throw new Error(appText("保存内容必须是 JSON 对象或数组。"));
         }
         const content = `${JSON.stringify(payload.data, null, 2)}\n`;
         const result = await writeBackupAndSave(absolutePath, content);
@@ -2088,7 +2184,7 @@ function registerIpcHandlers() {
         if (payload.expectedHash && fileHash(currentText) !== payload.expectedHash) {
             return {
                 conflict: true,
-                message: appText("文件已在编辑器外被修改。请重新载入后再保存。", "The file was modified outside the editor. Reload it before saving.")
+                message: appText("文件已在编辑器外被修改。请重新载入后再保存。")
             };
         }
         const result = await writeBackupAndSave(absolutePath, payload.text);
@@ -2166,12 +2262,12 @@ function registerIpcHandlers() {
     });
     ipcMain.handle("modules:copy-definition", async (_event, moduleName) => {
         if (!currentProjectPath) {
-            throw new Error(appText("尚未打开 Mod 工程。", "No mod project is open yet."));
+            throw new Error(appText("尚未打开 Mod 工程。"));
         }
         const definitions = await loadEffectiveModuleDefinitions();
         const definition = definitions.get(moduleName);
         if (!definition) {
-            throw new Error(appText(`找不到模块定义：${moduleName}`, `Module definition not found: ${moduleName}`));
+            throw new Error(appText("找不到模块定义：{0}", [moduleName]));
         }
         return {
             name: moduleName,
@@ -2180,13 +2276,13 @@ function registerIpcHandlers() {
     });
     ipcMain.handle("modules:paste-definition", async (_event, payload) => {
         if (!currentProjectPath) {
-            throw new Error(appText("尚未打开 Mod 工程。", "No mod project is open yet."));
+            throw new Error(appText("尚未打开 Mod 工程。"));
         }
         if (!payload ||
             !payload.definition ||
             typeof payload.definition !== "object" ||
             Array.isArray(payload.definition)) {
-            throw new Error(appText("粘贴的模块定义无效。", "The pasted module definition is invalid."));
+            throw new Error(appText("粘贴的模块定义无效。"));
         }
         const definitions = await loadEffectiveModuleDefinitions();
         const baseName = typeof payload.definition.name === "string" &&
@@ -2226,11 +2322,11 @@ function registerIpcHandlers() {
     });
     ipcMain.handle("modules:organize", async () => {
         if (!currentProjectPath) {
-            throw new Error(appText("尚未打开 Mod 工程。", "No mod project is open yet."));
+            throw new Error(appText("尚未打开 Mod 工程。"));
         }
         const records = await readModuleRecords(currentProjectPath, "mod", currentProjectPath);
         if (records.length === 0) {
-            throw new Error(appText("当前 Mod 的 ModuleType 中没有可整理的模块。", "The current mod has no modules to organize in ModuleType."));
+            throw new Error(appText("当前 Mod 的 ModuleType 中没有可整理的模块。"));
         }
         const baseOutputDirectory = path.join(currentProjectPath, "ModuleType-organized");
         let outputDirectory = baseOutputDirectory;
@@ -2265,10 +2361,68 @@ function registerIpcHandlers() {
         const gameResources = await loadGameResources(currentGameDataPath);
         return gameResources.imageByName.get(normalizedName)?.url || "";
     });
+    async function buildImageLibrary() {
+        const items = [];
+        const modImages = activeProject?.images || [];
+        for (const image of modImages) {
+            if (image.relativePath.toLowerCase().includes("/scaled/")) {
+                continue;
+            }
+            const extension = path.extname(image.fileName);
+            const displayName = extension
+                ? image.fileName.slice(0, -extension.length)
+                : image.fileName;
+            items.push({
+                id: `mod:${image.relativePath}`,
+                name: displayName,
+                fileName: image.fileName,
+                relativePath: image.relativePath,
+                directory: image.directory,
+                url: image.url,
+                source: "mod"
+            });
+        }
+        const gameResources = await loadGameResources(currentGameDataPath);
+        const dataRoot = resolveGameDataRoot(currentGameDataPath);
+        for (const resource of gameResources.imageByName.values()) {
+            const fileName = path.basename(resource.absolutePath);
+            const extension = path.extname(fileName);
+            const displayName = extension
+                ? fileName.slice(0, -extension.length)
+                : fileName;
+            const relativePath = dataRoot
+                ? path.relative(dataRoot, resource.absolutePath).split(path.sep).join("/")
+                : fileName;
+            if (relativePath.toLowerCase().includes("/scaled/")) {
+                continue;
+            }
+            items.push({
+                id: `game:${relativePath.toLowerCase()}`,
+                name: displayName,
+                fileName,
+                relativePath,
+                directory: relativePath.includes("/") ? relativePath.split("/")[0] : "images",
+                url: resource.url,
+                source: "game"
+            });
+        }
+        items.sort((left, right) => {
+            if (left.source !== right.source) {
+                return left.source === "mod" ? -1 : 1;
+            }
+            return left.name.localeCompare(right.name, "en", {
+                sensitivity: "base"
+            });
+        });
+        return items;
+    }
+    ipcMain.handle("assets:list-images", async () => {
+        return buildImageLibrary();
+    });
     ipcMain.handle("workspace:analyze-merge", async () => {
         await initialLoadPromise;
         if (workspaceProjects.length === 0) {
-            throw new Error(appText("当前工作区没有 Mod。", "The current workspace has no mods."));
+            throw new Error(appText("当前工作区没有 Mod。"));
         }
         await rescanWorkspaceProjects();
         setMergeLanguage(appLanguage);
@@ -2276,8 +2430,8 @@ function registerIpcHandlers() {
     });
     ipcMain.handle("workspace:choose-output", async () => {
         const result = await dialog.showOpenDialog(mainWindow, {
-            title: appText("选择整合包输出到哪个文件夹", "Choose an Output Folder for the Modpack"),
-            buttonLabel: appText("输出到这里", "Output Here"),
+            title: appText("选择整合包输出到哪个文件夹"),
+            buttonLabel: appText("输出到这里"),
             properties: ["openDirectory", "createDirectory"]
         });
         if (result.canceled || result.filePaths.length === 0) {
@@ -2288,7 +2442,7 @@ function registerIpcHandlers() {
     ipcMain.handle("workspace:export-merge", async (_event, options) => {
         await initialLoadPromise;
         if (workspaceProjects.length === 0) {
-            throw new Error(appText("当前工作区没有 Mod。", "The current workspace has no mods."));
+            throw new Error(appText("当前工作区没有 Mod。"));
         }
         await rescanWorkspaceProjects();
         setMergeLanguage(appLanguage);
@@ -2307,18 +2461,18 @@ function registerIpcHandlers() {
         if (!payload ||
             typeof payload.projectRoot !== "string" ||
             typeof payload.relativePath !== "string") {
-            throw new Error(appText("引用位置参数无效。", "The reference location parameters are invalid."));
+            throw new Error(appText("引用位置参数无效。"));
         }
         const rootPath = payload.source === "game"
             ? resolveGameDataRoot(currentGameDataPath)
             : workspaceProjects.find((project) => project.rootPath === payload.projectRoot)?.rootPath || "";
         if (!rootPath) {
-            throw new Error(appText("无法确定引用所属的数据目录。", "Unable to determine which data directory the reference belongs to."));
+            throw new Error(appText("无法确定引用所属的数据目录。"));
         }
         const absolutePath = path.resolve(rootPath, payload.relativePath);
         assertPathInside(rootPath, absolutePath);
         if (!fs.existsSync(absolutePath)) {
-            throw new Error(appText(`引用文件不存在：${payload.relativePath}`, `Referenced file does not exist: ${payload.relativePath}`));
+            throw new Error(appText("引用文件不存在：{0}", [payload.relativePath]));
         }
         shell.showItemInFolder(absolutePath);
         return absolutePath;
@@ -2411,20 +2565,20 @@ function registerIpcHandlers() {
     });
     ipcMain.handle("fleets:save-strategy", async (_event, payload) => {
         if (!currentProjectPath) {
-            throw new Error(appText("尚未打开 Mod 工程。", "No mod project is open yet."));
+            throw new Error(appText("尚未打开 Mod 工程。"));
         }
         const rawStrategy = payload?.strategy;
         if (!rawStrategy ||
             typeof rawStrategy !== "object" ||
             Array.isArray(rawStrategy)) {
-            throw new Error(appText("舰队数据无效。", "Fleet data is invalid."));
+            throw new Error(appText("舰队数据无效。"));
         }
         const strategyName = typeof rawStrategy.name === "string" ? rawStrategy.name.trim() : "";
         if (strategyName === "") {
-            throw new Error(appText("舰队 ID 不能为空。", "Fleet ID cannot be empty."));
+            throw new Error(appText("舰队 ID 不能为空。"));
         }
         if (/[<>:"/\\|?*\u0000-\u001f]/u.test(strategyName)) {
-            throw new Error(appText('舰队 ID 不能包含 <>:"/\\|?* 等文件名保留字符。', 'Fleet ID must not contain reserved filename characters such as <>:"/\\|?*.'));
+            throw new Error(appText("舰队 ID 不能包含 <>:\"/\\|?* 等文件名保留字符。"));
         }
         const projectFolder = await readFleetStrategyFolder(currentProjectPath, "ConstructionStrategy");
         const folderName = projectFolder.folderName || "ConstructionStrategy";
@@ -2447,7 +2601,7 @@ function registerIpcHandlers() {
                 continue;
             }
             if (entry.record.name === strategyName) {
-                throw new Error(appText(`当前 Mod 中已存在名为 ${strategyName} 的舰队 ID。`, `A fleet with ID ${strategyName} already exists in this mod.`));
+                throw new Error(appText("当前 Mod 中已存在名为 {0} 的舰队 ID。", [strategyName]));
             }
         }
         let previousText = null;
@@ -2464,7 +2618,7 @@ function registerIpcHandlers() {
             fileHash(previousText) !== payload.expectedHash) {
             return {
                 conflict: true,
-                message: appText("策略文件已在编辑器外被修改，请重新载入后再保存。", "The strategy file was modified outside the editor. Reload it before saving.")
+                message: appText("策略文件已在编辑器外被修改，请重新载入后再保存。")
             };
         }
         const nextStrategy = { ...rawStrategy, name: strategyName };
@@ -2472,7 +2626,7 @@ function registerIpcHandlers() {
         if (previousText !== null) {
             const parsed = parseJsonText(previousText);
             if (parsed.error) {
-                throw new Error(appText(`无法解析 ${normalizedRelative}：${parsed.error}`, `Unable to parse ${normalizedRelative}: ${parsed.error}`));
+                throw new Error(appText("无法解析 {0}：{1}", [normalizedRelative, parsed.error]));
             }
             nextArray = Array.isArray(parsed.data) ? [...parsed.data] : [parsed.data];
             if (itemIndex >= 0 && itemIndex < nextArray.length) {
@@ -2502,13 +2656,13 @@ function registerIpcHandlers() {
     });
     ipcMain.handle("fleets:delete-strategy", async (_event, payload) => {
         if (!currentProjectPath) {
-            throw new Error(appText("尚未打开 Mod 工程。", "No mod project is open yet."));
+            throw new Error(appText("尚未打开 Mod 工程。"));
         }
         const normalizedRelative = String(payload?.filePath || "")
             .split("\\")
             .join("/");
         if (normalizedRelative === "") {
-            throw new Error(appText("缺少策略文件路径。", "The strategy file path is missing."));
+            throw new Error(appText("缺少策略文件路径。"));
         }
         const absolutePath = path.resolve(currentProjectPath, normalizedRelative);
         assertPathInside(currentProjectPath, absolutePath);
@@ -2517,12 +2671,12 @@ function registerIpcHandlers() {
             fileHash(previousText) !== payload.expectedHash) {
             return {
                 deleted: false,
-                message: appText("策略文件已在编辑器外被修改，请重新载入后再删除。", "The strategy file was modified outside the editor. Reload it before deleting.")
+                message: appText("策略文件已在编辑器外被修改，请重新载入后再删除。")
             };
         }
         const parsed = parseJsonText(previousText);
         if (parsed.error) {
-            throw new Error(appText(`无法解析 ${normalizedRelative}：${parsed.error}`, `Unable to parse ${normalizedRelative}: ${parsed.error}`));
+            throw new Error(appText("无法解析 {0}：{1}", [normalizedRelative, parsed.error]));
         }
         const isArray = Array.isArray(parsed.data);
         const records = isArray ? [...parsed.data] : [parsed.data];
@@ -2582,7 +2736,7 @@ function registerIpcHandlers() {
     ipcMain.handle("display:set-scale", async (_event, scale) => {
         const numericScale = Number(scale);
         if (!Number.isFinite(numericScale)) {
-            throw new Error(appText("显示比例无效。", "Invalid display scale."));
+            throw new Error(appText("显示比例无效。"));
         }
         currentDisplayScale = Math.min(1.5, Math.max(0.75, numericScale));
         if (mainWindow) {

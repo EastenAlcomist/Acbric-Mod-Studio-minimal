@@ -3,12 +3,14 @@ import { Activity, BookOpen, Braces, ChevronRight, CopyPlus, FileCode2, FileJson
 import AnimationPreviewModal from "./AnimationPreviewModal";
 import ColumnResizer from "./ColumnResizer";
 import CrewPreview from "./CrewPreview";
+import ImageSpritePickerModal from "./ImageSpritePickerModal";
 import JsonCodeEditor from "./JsonCodeEditor";
 import JsonTreeEditor from "./JsonTreeEditor";
 import ModulePreview from "./ModulePreview";
 import { useResizableColumns } from "../lib/useResizableColumns";
 import { useI18n } from "../lib/i18n";
 import { hasEntityPropertyDocs } from "../lib/entityPropertyDocs";
+import type { ImagePickerRequest } from "../lib/formSchema";
 import { fieldLabel, flattenEntityItems, formatBytes, formatCount, itemStatusLabel } from "../lib/format";
 import type { EntityItemSummary, JsonDocumentState, JsonFileSummary, ProjectSummary, Selection } from "../types";
 interface ContentPageProps {
@@ -41,6 +43,7 @@ export default function ContentPage({ project, selection, document, onSelectItem
     const [visibleEntityCount, setVisibleEntityCount] = useState(180);
     const [editorMode, setEditorMode] = useState<EditorMode>("form");
     const [animationPreviewOpen, setAnimationPreviewOpen] = useState(false);
+    const [imagePickerRequest, setImagePickerRequest] = useState<ImagePickerRequest | null>(null);
     const [modulePreviewOpen, setModulePreviewOpen] = useState(false);
     const [crewPreviewOpen, setCrewPreviewOpen] = useState(false);
     const [propertyHintsEnabled, setPropertyHintsEnabled] = useState(() => {
@@ -67,6 +70,7 @@ export default function ContentPage({ project, selection, document, onSelectItem
     useEffect(() => {
         setEditorMode(currentFile?.isShipFolder ? "raw" : "form");
         setAnimationPreviewOpen(false);
+        setImagePickerRequest(null);
     }, [currentFile?.relativePath, selection?.itemIndex]);
     useEffect(() => {
         try {
@@ -480,7 +484,7 @@ export default function ContentPage({ project, selection, document, onSelectItem
             </div>
 
             <div className="editor-body">
-              {editorMode === "form" ? (<JsonTreeEditor value={currentEntity} onChange={updateSelectedEntity} showPropertyHints={propertyHintsEnabled} entityDirectory={currentFile.directory}/>) : editorMode === "preview" && currentEntityRecord && isModuleEditor ? (<ModulePreview moduleName={currentItem?.name || ""} liveEntity={currentEntityRecord}/>) : editorMode === "preview" && currentEntityRecord && isCrewEditor ? (<CrewPreview crewName={currentItem?.name || ""} liveEntity={currentEntityRecord}/>) : (<div className="raw-editor-space">
+              {editorMode === "form" ? (<JsonTreeEditor value={currentEntity} onChange={updateSelectedEntity} showPropertyHints={propertyHintsEnabled} entityDirectory={currentFile.directory} onPickImage={setImagePickerRequest}/>) : editorMode === "preview" && currentEntityRecord && isModuleEditor ? (<ModulePreview moduleName={currentItem?.name || ""} liveEntity={currentEntityRecord}/>) : editorMode === "preview" && currentEntityRecord && isCrewEditor ? (<CrewPreview crewName={currentItem?.name || ""} liveEntity={currentEntityRecord}/>) : (<div className="raw-editor-space">
                   <div className="raw-editor-note">
                     <Braces size={15}/>
                     <span>
@@ -495,5 +499,7 @@ export default function ContentPage({ project, selection, document, onSelectItem
       </section>
       {animationPreviewOpen &&
             supportsAnimationPreview &&
-            currentEntityRecord && (<AnimationPreviewModal project={project} entityType={currentFile?.directory || ""} entityData={currentEntityRecord} onClose={() => setAnimationPreviewOpen(false)}/>)}    </div>);
+            currentEntityRecord && (<AnimationPreviewModal project={project} entityType={currentFile?.directory || ""} entityData={currentEntityRecord} onClose={() => setAnimationPreviewOpen(false)}/>)}
+      {imagePickerRequest && (<ImageSpritePickerModal request={imagePickerRequest} onClose={() => setImagePickerRequest(null)}/>)}
+    </div>);
 }

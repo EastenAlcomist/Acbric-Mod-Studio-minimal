@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LoaderCircle, Pause, Play, RotateCcw, Sparkles, Square } from "lucide-react";
+import { Flame, LoaderCircle, Pause, Play, RotateCcw, Sparkles, Square } from "lucide-react";
 import type { SpriteRect } from "../types";
+import { EMPTY_PARTICLE_LIBRARY, ParticleSimulation, loadParticleLibrary, parseParticleEmitters, readStoredParticleVisibility, selectSkeletalEmitters, storeParticleVisibility, type ParticleEmitter, type ParticleLibrary } from "../lib/animationParticles";
 import { translate as tr, useI18n } from "../lib/i18n";
 import type { LocalizedText } from "../lib/moddingHelp";
 import { pickLocalized } from "../lib/moddingHelp";
@@ -32,6 +33,13 @@ interface CrewFrameClip {
     dy: number;
     loop: boolean;
     frames: SpriteRect[];
+    emitters: ParticleEmitter[];
+}
+interface CrewSkeletalImage extends SpriteRect {
+    part: string;
+    side: string;
+    emitters: ParticleEmitter[];
+    deadEmitters: ParticleEmitter[];
 }
 interface CrewSkeletalClip {
     id: string;
@@ -41,10 +49,7 @@ interface CrewSkeletalClip {
     length: number;
     parts: CrewPartMotion[];
     drawOrder: string[];
-    appearanceImages: Array<SpriteRect & {
-        part: string;
-        side: string;
-    }>;
+    appearanceImages: CrewSkeletalImage[];
     spritesheet: string;
     width: number;
     height: number;
@@ -100,6 +105,39 @@ function asObject(value: unknown): Record<string, unknown> | null {
         ? (value as Record<string, unknown>)
         : null;
 }
+function collectClipEmitterTypes(clips: CrewClip[]): string[] {
+    const names = new Set<string>();
+    for (const clip of clips) {
+        if (clip.kind === "frames") {
+            clip.emitters.forEach((emitter) => names.add(emitter.type));
+        }
+        else {
+            clip.appearanceImages.forEach((image) => {
+                image.emitters.forEach((emitter) => names.add(emitter.type));
+                image.deadEmitters.forEach((emitter) => names.add(emitter.type));
+            });
+        }
+    }
+    return [...names];
+}
+function clipEmitterTypes(clip: CrewClip | null): string[] {
+    if (!clip) {
+        return [];
+    }
+    const names = new Set<string>();
+    if (clip.kind === "frames") {
+        clip.emitters.forEach((emitter) => names.add(emitter.type));
+        return [...names];
+    }
+    const partNames = new Set(clip.parts.map((part) => part.name));
+    clip.appearanceImages
+        .filter((image) => image.side === clip.side && partNames.has(image.part))
+        .forEach((image) => {
+        selectSkeletalEmitters(image.emitters, image.deadEmitters, clip.label)
+            .forEach((emitter) => names.add(emitter.type));
+    });
+    return [...names];
+}
 function makeFrameClips(frameAnimations: Record<string, unknown>): CrewFrameClip[] {
     const clips: CrewFrameClip[] = [];
     for (const [animationType, rawAnimation] of Object.entries(frameAnimations)) {
@@ -131,7 +169,8 @@ function makeFrameClips(frameAnimations: Record<string, unknown>): CrewFrameClip
             dx: Number(animation.dx || 0),
             dy: Number(animation.dy || 0),
             loop: animation.loop !== false,
-            frames
+            frames,
+            emitters: parseParticleEmitters(animation.emitters)
         });
     }
     return clips;
@@ -149,7 +188,9 @@ function makeSkeletalClips(bundle: Record<string, unknown>, appearance: Record<s
             h: Number(image.h || 1),
             flipped: image.flipped === true,
             part: String(image.part || ""),
-            side: String(image.side || "")
+            side: String(image.side || ""),
+            emitters: parseParticleEmitters(image.emitters),
+            deadEmitters: parseParticleEmitters(image.deadEmitters)
         }))
         : [];
     if (!Array.isArray(bundle.animations) || typeof appearance.spritesheet !== "string") {
@@ -212,6 +253,10 @@ export default function CrewPreview({ crewName = "", liveEntity }: CrewPreviewPr
     const wrapperRef = useRef<HTMLDivElement>(null);
     const elapsedRef = useRef(0);
     const lastFrameRef = useRef(0);
+    const simulationRef = useRef<ParticleSimulation | null>(null);
+    if (!simulationRef.current) {
+        simulationRef.current = new ParticleSimulation();
+    }
     const [selectedLookName, setSelectedLookName] = useState("");
     const [appearanceData, setAppearanceData] = useState<Record<string, unknown> | null>(null);
     const [bundleData, setBundleData] = useState<Record<string, unknown> | null>(null);
@@ -222,9 +267,11 @@ export default function CrewPreview({ crewName = "", liveEntity }: CrewPreviewPr
     const [loadError, setLoadError] = useState("");
     const [assetUrls, setAssetUrls] = useState<Record<string, string>>({});
     const [loadedImages, setLoadedImages] = useState<Record<string, HTMLImageElement>>({});
+    const [particleLibrary, setParticleLibrary] = useState<ParticleLibrary>(EMPTY_PARTICLE_LIBRARY);
     const [playing, setPlaying] = useState(true);
     const [speed, setSpeed] = useState(1);
     const [showBounds, setShowBounds] = useState(true);
+    const [showParticles, setShowParticles] = useState(readStoredParticleVisibility);
     const [resetToken, setResetToken] = useState(0);
     const [canvasSize, setCanvasSize] = useState({ width: 640, height: 360 });
     const lookNames = useMemo(() => {
@@ -248,6 +295,7 @@ export default function CrewPreview({ crewName = "", liveEntity }: CrewPreviewPr
         setLoading(true);
         setLoadError("");
         setClips([]);
+        setParticleLibrary(EMPTY_PARTICLE_LIBRARY);
         setAppearanceData(null);
         setBundleData(null);
         setBodyPlanData(null);
@@ -278,12 +326,14 @@ export default function CrewPreview({ crewName = "", liveEntity }: CrewPreviewPr
             if (nextClips.length === 0) {
                 throw new Error(tr("该动画外观中没有可预览的动画。"));
             }
+            const library = await loadParticleLibrary(collectClipEmitterTypes(nextClips));
             if (isCancelled) {
                 return;
             }
             setAppearanceData(appearance);
             setBundleData(bundle);
             setBodyPlanData(bodyPlan);
+            setParticleLibrary(library);
             setClips(nextClips);
             const sorted = sortClips(nextClips);
             setSelectedClipId(sorted[0]?.id || nextClips[0].id);
@@ -305,6 +355,7 @@ export default function CrewPreview({ crewName = "", liveEntity }: CrewPreviewPr
     }, [selectedLookName, crewName]);
     const sortedClips = useMemo(() => sortClips(clips), [clips]);
     const selectedClip = clips.find((clip) => clip.id === selectedClipId) || sortedClips[0] || null;
+    const activeEmitterTypes = useMemo(() => clipEmitterTypes(selectedClip), [selectedClip]);
     const assetSourceNames = useMemo(() => {
         const names = new Set<string>();
         for (const clip of clips) {
@@ -315,8 +366,11 @@ export default function CrewPreview({ crewName = "", liveEntity }: CrewPreviewPr
                 names.add(clip.spritesheet);
             }
         }
+        for (const sheetName of particleLibrary.sheetNames) {
+            names.add(sheetName);
+        }
         return [...names];
-    }, [clips]);
+    }, [clips, particleLibrary]);
     useEffect(() => {
         let isCancelled = false;
         Promise.all(assetSourceNames.map(async (sourceName) => [
@@ -389,7 +443,16 @@ export default function CrewPreview({ crewName = "", liveEntity }: CrewPreviewPr
     useEffect(() => {
         elapsedRef.current = 0;
         lastFrameRef.current = 0;
+        simulationRef.current?.reset();
     }, [selectedClip?.id, resetToken]);
+    useEffect(() => {
+        storeParticleVisibility(showParticles);
+    }, [showParticles]);
+    useEffect(() => {
+        if (!showParticles) {
+            simulationRef.current?.reset();
+        }
+    }, [showParticles]);
     useEffect(() => {
         const canvas = canvasRef.current;
         if (!canvas || !selectedClip) {
@@ -407,15 +470,18 @@ export default function CrewPreview({ crewName = "", liveEntity }: CrewPreviewPr
         const context: CanvasRenderingContext2D = drawingContext;
         context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
         context.imageSmoothingEnabled = false;
+        const simulation = simulationRef.current;
         let animationFrameId = 0;
         lastFrameRef.current = performance.now();
         function draw(now: number) {
             context.clearRect(0, 0, canvasSize.width, canvasSize.height);
             const delta = Math.min(100, Math.max(0, now - lastFrameRef.current));
             lastFrameRef.current = now;
+            const scaledDelta = delta * speed;
             if (playing) {
-                elapsedRef.current += delta * speed;
+                elapsedRef.current += scaledDelta;
             }
+            const simDelta = playing ? scaledDelta : 0;
             const elapsed = elapsedRef.current;
             if (!selectedClip) {
                 return;
@@ -456,6 +522,23 @@ export default function CrewPreview({ crewName = "", liveEntity }: CrewPreviewPr
                     context.fillStyle = "#edd8cb";
                     context.font = "12px system-ui";
                     context.fillText(tr("缺少图集 {source}", { source: selectedClip.src }), destinationX + 8, destinationY + 18);
+                }
+                if (showParticles && simulation) {
+                    if (simDelta > 0) {
+                        for (const emitter of selectedClip.emitters) {
+                            if (emitter.freq > 0 &&
+                                Math.random() < Math.min(1, emitter.freq * simDelta)) {
+                                simulation.emit(emitter, particleLibrary, emitter.x - selectedClip.dx, emitter.y - selectedClip.dy);
+                            }
+                        }
+                        simulation.tick(simDelta);
+                    }
+                    simulation.draw(context, {
+                        originX: destinationX,
+                        originY: destinationY,
+                        scale,
+                        images: loadedImages
+                    });
                 }
                 if (showBounds) {
                     context.save();
@@ -557,6 +640,43 @@ export default function CrewPreview({ crewName = "", liveEntity }: CrewPreviewPr
                         context.restore();
                     }
                 }
+                if (showParticles && simulation) {
+                    if (simDelta > 0) {
+                        for (const posedPart of poseParts) {
+                            if (!posedPart.image) {
+                                continue;
+                            }
+                            const imageWidth = Number(posedPart.image.w || 1);
+                            const imageHeight = Number(posedPart.image.h || 1);
+                            const emitters = selectSkeletalEmitters(posedPart.image.emitters, posedPart.image.deadEmitters, selectedClip.label);
+                            if (emitters.length === 0) {
+                                continue;
+                            }
+                            const centerX = posedPart.x + imageWidth / 2;
+                            const centerY = posedPart.y + imageHeight / 2;
+                            const cosAngle = Math.cos(posedPart.angle);
+                            const sinAngle = Math.sin(posedPart.angle);
+                            for (const emitter of emitters) {
+                                if (emitter.freq <= 0 ||
+                                    Math.random() >= Math.min(1, emitter.freq * simDelta)) {
+                                    continue;
+                                }
+                                const localX = emitter.x - imageWidth / 2;
+                                const localY = emitter.y - imageHeight / 2;
+                                const worldX = centerX + cosAngle * localX - sinAngle * localY;
+                                const worldY = centerY + sinAngle * localX + cosAngle * localY;
+                                simulation.emit(emitter, particleLibrary, worldX, worldY);
+                            }
+                        }
+                        simulation.tick(simDelta);
+                    }
+                    simulation.draw(context, {
+                        originX: offsetX - minX * scale,
+                        originY: offsetY - minY * scale,
+                        scale,
+                        images: loadedImages
+                    });
+                }
                 if (!sourceImage) {
                     context.fillStyle = "#edd8cb";
                     context.font = "12px system-ui";
@@ -572,10 +692,12 @@ export default function CrewPreview({ crewName = "", liveEntity }: CrewPreviewPr
     }, [
         canvasSize,
         loadedImages,
+        particleLibrary,
         playing,
         resetToken,
         selectedClip,
         showBounds,
+        showParticles,
         speed
     ]);
     const activeInfo = selectedClip ? animationInfo(selectedClip.label) : undefined;
@@ -624,6 +746,10 @@ export default function CrewPreview({ crewName = "", liveEntity }: CrewPreviewPr
           <button className={`button button-compact ${showBounds ? "button-active" : ""}`} title={t("显示或隐藏动画判定框")} aria-pressed={showBounds} onClick={() => setShowBounds((current) => !current)}>
             <Square size={13}/>
             {t("判定框")}
+          </button>
+          <button className={`button button-compact ${showParticles ? "button-active" : ""}`} title={t("显示或隐藏动画粒子效果")} aria-pressed={showParticles} onClick={() => setShowParticles((current) => !current)}>
+            <Flame size={13}/>
+            {t("粒子效果")}
           </button>
           <button className="button button-compact" onClick={() => {
             setResetToken((token) => token + 1);
@@ -772,10 +898,16 @@ export default function CrewPreview({ crewName = "", liveEntity }: CrewPreviewPr
               <small>{t("图集")}</small>
               <strong>{sheetsUsed || t("无")}</strong>
             </span>
+            {activeEmitterTypes.length > 0 && (<span>
+                <small>{t("粒子发射器")}</small>
+                <strong title={activeEmitterTypes.join(", ")}>
+                  {activeEmitterTypes.join(", ")}
+                </strong>
+              </span>)}
           </div>
 
           <p className="module-preview-note">
-            {t("船员动画预览按 BodyPlan 绘制顺序、AnimationBundle 部件运动与 AnimationAppearance 图集还原；黄色方块表示 holdsResource 部件，虚线框为判定框。粒子发射器、音效与游戏内碰撞仍以游戏加载结果为准。")}
+            {t("船员动画预览按 BodyPlan 绘制顺序、AnimationBundle 部件运动、AnimationAppearance 图集与 ParticleType 粒子定义还原；黄色方块表示 holdsResource 部件，虚线框为判定框。emitters / deadEmitters 的粒子发射（如 flame、fire、smoke）为近似回放，音效、动态光照与游戏内碰撞/物理仍以游戏加载结果为准。")}
           </p>
         </>)}
     </div>);
